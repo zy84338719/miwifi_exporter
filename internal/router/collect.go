@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/concurrency/breaker"
+	"github.com/oekit/logx"
 	oerr "github.com/oekit/pkg/errors"
 
 	"github.com/helloworlde/miwifi-exporter/internal/profile"
@@ -273,7 +273,7 @@ func (c *Client) FetchAll(ctx context.Context) *Snapshot {
 			st := EndpointState{Elapsed: time.Since(start), Err: err}
 			if err != nil {
 				// 固件压根没有这个接口：404 一次就确定，停掉别再问。
-				if stderrors.Is(err, ErrEndpointMissing) {
+				if oerr.Is(err, ErrEndpointMissing) {
 					c.profile.DisableWithReason(ep.name, profile.ReasonNotSupported)
 					c.logger.Info("该固件不提供此端点，已停止采集",
 						"endpoint", ep.name, "profile", c.profile.Name())
@@ -285,7 +285,7 @@ func (c *Client) FetchAll(ctx context.Context) *Snapshot {
 					c.logger.Info("该端点连续返回相同错误，已停止采集",
 						"endpoint", ep.name, "profile", c.profile.Name(),
 						"consecutive", profile.RepeatedFailureThreshold,
-						"err", errText(err))
+						logx.ErrKey, errText(err))
 				}
 
 				// 超时只计数，不据此停问。
@@ -298,7 +298,7 @@ func (c *Client) FetchAll(ctx context.Context) *Snapshot {
 				//
 				// 超时无法区分「这个端点坏了」和「路由器被别的端点堵住了」，
 				// 因此只作为观测信号暴露出来，停问只认确定性信号。
-				c.profile.RecordResult(ep.name, stderrors.Is(err, context.DeadlineExceeded))
+				c.profile.RecordResult(ep.name, oerr.Is(err, context.DeadlineExceeded))
 
 				st.Stale = c.restoreLastGood(ep.name, snap, ep)
 				// 这里刻意不打日志：十个端点各自打一行，路由器一挂就是
@@ -334,10 +334,10 @@ func (c *Client) FetchAll(ctx context.Context) *Snapshot {
 //     路由器的端点全部停问，正是 RecordResult 注释里警告的那场事故。
 //   - stok 失效：带自愈路径，换个 stok 再试一次就好，不该停问端点。
 func (c *Client) shouldDegrade(endpoint string, err error) bool {
-	if stderrors.Is(err, context.DeadlineExceeded) || stderrors.Is(err, context.Canceled) {
+	if oerr.Is(err, context.DeadlineExceeded) || oerr.Is(err, context.Canceled) {
 		return false
 	}
-	if stderrors.Is(err, breaker.ErrCircuitOpen) || stderrors.Is(err, ErrStokInvalid) {
+	if oerr.Is(err, breaker.ErrCircuitOpen) || oerr.Is(err, ErrStokInvalid) {
 		return false
 	}
 	return c.profile.NoteRepeatedFailure(endpoint, errText(err))
@@ -441,7 +441,7 @@ func (c *Client) logSummary(ctx context.Context, snap *Snapshot, elapsed time.Du
 	for _, name := range failed {
 		st := snap.Endpoint[name]
 		c.logger.CtxDebug(ctx, "端点采集失败",
-			"endpoint", name, "err", errText(st.Err), "using_stale_value", st.Stale)
+			"endpoint", name, logx.ErrKey, errText(st.Err), "using_stale_value", st.Stale)
 	}
 }
 

@@ -3,7 +3,6 @@ package router
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,9 +16,9 @@ import (
 
 var (
 	// ErrLoginFailed 表示登录流程走到了最后但没拿到 stok：密码错误、固件改版等。
-	ErrLoginFailed = stderrors.New("miwifi: 登录失败")
+	ErrLoginFailed = oerr.New("miwifi: 登录失败")
 	// ErrStokInvalid 表示 stok 过期或被路由器作废，需要重新登录。
-	ErrStokInvalid = stderrors.New("miwifi: stok 无效")
+	ErrStokInvalid = oerr.New("miwifi: stok 无效")
 )
 
 // session 是一次成功登录的产物。

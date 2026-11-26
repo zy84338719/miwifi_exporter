@@ -1,8 +1,9 @@
 package router
 
 import (
-	stderrors "errors"
 	"testing"
+
+	oerr "github.com/oekit/pkg/errors"
 )
 
 // TestAPIErrorFromBody 覆盖错误信封的识别。
@@ -28,10 +29,10 @@ func TestAPIErrorFromBody(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := apiErrorFromBody([]byte(tc.body))
-			if got := stderrors.Is(err, ErrStokInvalid); got != tc.wantStokBad {
+			if got := oerr.Is(err, ErrStokInvalid); got != tc.wantStokBad {
 				t.Errorf("ErrStokInvalid = %v，期望 %v（err=%v）", got, tc.wantStokBad, err)
 			}
-			if got := stderrors.Is(err, ErrAPIError); got != tc.wantAPIFailed {
+			if got := oerr.Is(err, ErrAPIError); got != tc.wantAPIFailed {
 				t.Errorf("ErrAPIError = %v，期望 %v（err=%v）", got, tc.wantAPIFailed, err)
 			}
 		})

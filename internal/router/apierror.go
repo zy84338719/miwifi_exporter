@@ -3,7 +3,6 @@ package router
 import (
 	"bytes"
 	"encoding/json"
-	stderrors "errors"
 
 	oerr "github.com/oekit/pkg/errors"
 )
@@ -13,7 +12,7 @@ import (
 // 与 ErrHTTPStatus 的区别：那个是状态码本身就不是 2xx，这个是状态码完全正常、
 // 但 body 里带着 {"code":<非0>,"msg":"..."}。真机实测（RA70 固件 1.0.140）：
 // stok 失效时回的正是后者——HTTP 200 + {"code":401,"msg":"Invalid token"}。
-var ErrAPIError = stderrors.New("miwifi: 路由器返回错误信封")
+var ErrAPIError = oerr.New("miwifi: 路由器返回错误信封")
 
 // apiEnvelope 是 MiWiFi 各 JSON 接口共有的外层信封。
 type apiEnvelope struct {
