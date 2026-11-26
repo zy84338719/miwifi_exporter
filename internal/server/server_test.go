@@ -323,8 +323,10 @@ func firstLines(s string, n int) string {
 // 首轮采集还没完成 /readyz 就已经 200——文档里写的就绪语义根本没生效，
 // K8s 会把一个还没有任何快照可给的 Pod 标成就绪。
 func TestReadinessReflectsCollectorState(t *testing.T) {
-	healthz.ResetForTest()
-	t.Cleanup(healthz.ResetForTest)
+	// 上游把 ResetForTest 收进包内（测试专用 API 不进生产导出面），
+	// 对外只留 DeregisterCheck——按名反注册，语义更窄也不会误伤全局状态。
+	healthz.DeregisterCheck("exporter")
+	t.Cleanup(func() { healthz.DeregisterCheck("exporter") })
 
 	var ready atomic.Bool
 
@@ -372,8 +374,8 @@ func TestReadinessReflectsCollectorState(t *testing.T) {
 
 // TestLivenessIgnoresReadiness 守住探针分工：/livez 永远 200。
 func TestLivenessIgnoresReadiness(t *testing.T) {
-	healthz.ResetForTest()
-	t.Cleanup(healthz.ResetForTest)
+	healthz.DeregisterCheck("exporter")
+	t.Cleanup(func() { healthz.DeregisterCheck("exporter") })
 
 	base := newTestServerWith(t, defaultConfig(t), func(context.Context) error {
 		return errNotReady{}
