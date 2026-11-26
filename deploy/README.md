@@ -4,8 +4,8 @@
 
 | 文件 | 作用 | 怎么用 |
 |---|---|---|
-| `prometheus/miwifi-alerts.yaml` | Prometheus 告警规则（7 条） | 见下 |
-| `grafana/miwifi-dashboard.json` | Grafana dashboard（17 个面板） | Grafana → Dashboards → Import → Upload JSON |
+| `prometheus/miwifi-alerts.yaml` | Prometheus 告警规则（9 条） | 见下 |
+| `grafana/miwifi-dashboard.json` | Grafana dashboard（19 个面板） | Grafana → Dashboards → Import → Upload JSON |
 | `grafana/home-network-dashboard.json` | **家庭网络总览**（17 个面板，跨两套 exporter） | 同上 |
 
 > 告警规则与 dashboard 里的每个指标名、每个 label 名，都对着线上真实
@@ -49,6 +49,8 @@ kubectl apply -f deploy/prometheus/miwifi-alerts.yaml
 | `MiwifiEndpointFailing` | 10 分钟内失败 ≥3 次 | warning | 端点反复失败 |
 | `MiwifiEndpointServingStaleValue` | 导出陈旧值持续 15m | warning | 数字很久没更新了 |
 | `MiwifiCollectRepeatedFailure` | 15 分钟内出现整轮失败 | warning | 整轮采集失败 |
+| `MiwifiRouterBreakerOpen` | `breaker_state > 0` 持续 15m | warning | 熔断器打开，请求被本地拒绝 |
+| `MiwifiScrapeFrequentlyShared` | 15 分钟内 scrape 被折叠 >10 次 | warning | 并发抓取折叠频繁 |
 
 ### 为什么「固件不支持」不算告警
 

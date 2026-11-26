@@ -119,3 +119,41 @@ groups:
           description: >-
             采集结果为 failure（连一个端点都没成功）。
             通常意味着路由器完全不可达或会话失效。
+
+      # ── 熔断器打开 ───────────────────────────────────────────────
+      # breaker_state：0=closed 正常放行，1=open 熔断中，2=half-open 半开探测。
+      #
+      # 与 MiwifiRouterUnreachable 的关系：后者只说「采不到数据」，
+      # 这条说「**为什么**采不到」——熔断打开说明连续失败已经到阈值，
+      # 后续请求被本地直接拒绝（压根没发出去），
+      # 也就是「重试没有意义，路由器是真的 down 了」。
+      #
+      # 阈值取 15m：熔断器跳闸后有冷却期，短暂打开属于正常自愈过程。
+      - alert: MiwifiRouterBreakerOpen
+        expr: miwifi_exporter_breaker_state > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "路由器 {{ $labels.host }} 的熔断器已打开 15 分钟"
+          description: >-
+            熔断器持续处于打开/半开状态，期间的请求被本地直接拒绝，
+            没有真的发往路由器。这说明失败是传输层的（路由器离线或链路中断），
+            而不只是某个端点返回了错误。
+            查 exporter 日志里的「熔断器已打开」事件可知跳闸时刻。
+
+      # ── 并发 scrape 被折叠 ─────────────────────────────────────────
+      # 正常情况下这个计数应该是 0 或极小值——折叠意味着 Prometheus 并发
+      # 拉取了同一个 target，第二个请求复用了第一个的结果，
+      # 没有重复去压路由器。它持续增长说明抓取间隔短于单轮采集耗时，
+      # 值得看一眼 scrape_timeout 与 COLLECT_INTERVAL 的搭配。
+      - alert: MiwifiScrapeFrequentlyShared
+        expr: increase(miwifi_exporter_scrape_shared_total[15m]) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} 15 分钟内有 10+ 次 scrape 被折叠"
+          description: >-
+            多数 scrape 复用了并发中的采集结果，没有真的去问路由器。
+            单轮采集耗时已经接近或超过抓取间隔，
+            建议拉长 COLLECT_INTERVAL 或缩短 scrape_timeout。
