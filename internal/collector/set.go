@@ -147,7 +147,19 @@ func newInstance(spec RouterSpec, opts SetOptions, idx int, d *descs) (*Instance
 		ExcludeEndpoints:         spec.ExcludeEndpoints,
 		EndpointTimeouts:         spec.EndpointTimeouts,
 		EndpointTimeoutThreshold: spec.TimeoutThreshold,
-		Logger:                   instanceLogger,
+		Host:                     spec.Host,
+		// 熔断跳闸的瞬间打一条日志：这是「什么时候开始坏的」最准确的时刻，
+		// 比事后从指标里反推可靠。上游 concurrency v0.40.0 的
+		// WithBreakerStateChangeEvent 只在真实迁移时触发一次（from==to 不触发）。
+		OnBreakerStateChange: func(from, to string) {
+			if to == "open" {
+				instanceLogger.Warn("熔断器已打开，后续请求将被本地拒绝",
+					"from", from, "to", to)
+				return
+			}
+			instanceLogger.Info("熔断器状态变化", "from", from, "to", to)
+		},
+		Logger: instanceLogger,
 	})
 	if err != nil {
 		return nil, oerr.Wrap(err, "初始化路由器失败", "host", spec.Host, "index", idx+1)

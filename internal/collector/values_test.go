@@ -14,6 +14,7 @@ type stubSource struct{}
 
 func (stubSource) Collect(context.Context) *router.Snapshot { return nil }
 func (stubSource) Mode() string                             { return "pull" }
+func (stubSource) BreakerState() string                     { return "closed" }
 
 func TestSubnetMaskToLen(t *testing.T) {
 	tests := []struct {

@@ -50,6 +50,9 @@ func NewPullSource(opts PullSourceOptions) *PullSource {
 // Mode 实现 Source。
 func (p *PullSource) Mode() string { return "pull" }
 
+// BreakerState 实现 Source。
+func (p *PullSource) BreakerState() string { return p.client.BreakerState() }
+
 // Collect 实现 Source。
 //
 // 超时兜底的取舍：ctx 超时意味着这次采集没跑完。此时返回上一次成功的快照并
@@ -63,7 +66,7 @@ func (p *PullSource) Collect(ctx context.Context) *router.Snapshot {
 		return p.client.FetchAll(cctx), nil
 	})
 	if err != nil {
-		p.logger.CtxError(ctx, "采集超时或被取消", "timeout", p.timeout, "err", err.Error())
+		p.logger.CtxError(ctx, "采集超时或被取消", "timeout", p.timeout, logx.ErrKey, err.Error())
 		if prev := p.last.Load(); prev != nil {
 			return prev
 		}
@@ -114,6 +117,9 @@ func NewPollSource(opts PollSourceOptions) (*PollSource, error) {
 
 // Mode 实现 Source。
 func (p *PollSource) Mode() string { return "poll" }
+
+// BreakerState 实现 Source。
+func (p *PollSource) BreakerState() string { return p.client.BreakerState() }
 
 // Collect 实现 Source：只读快照，绝不发起网络请求。
 func (p *PollSource) Collect(context.Context) *router.Snapshot {

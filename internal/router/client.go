@@ -2,7 +2,6 @@ package router
 
 import (
 	"context"
-	stderrors "errors"
 	"fmt"
 	"io"
 	"net"
@@ -49,6 +48,20 @@ type Options struct {
 	// EndpointTimeouts 是「端点名 → 专用超时」的覆盖表，优先于 profile 的
 	// 内置建议（env 读作 "wifi_list=20s,lan_info=8s"）。
 	EndpointTimeouts map[string]time.Duration
+	// Host 是这台路由器的业务标识（host 标签取值），用于熔断器的维度标签。
+	//
+	// 熔断器本身是「每台路由器一个」，但它的名字在多机场景下都一样
+	//（都叫 miwifi-router）。挂上 host 维度后，熔断事件与状态指标才能
+	// 分清是哪一台——否则两台路由器同时熔断时，指标无法归因。
+	Host string
+	// OnBreakerStateChange 是熔断状态迁移的回调（可选）。
+	//
+	// 上游 concurrency v0.38.0 起提供 WithBreakerStateChangeHandler，
+	// v0.40.0 补了带结构化 Name/Labels 的 WithBreakerStateChangeEvent。
+	// 迁移事件只在「真的迁移」时触发一次（from == to 不触发），
+	// 因此它是「熔断什么时候跳的」这一事实的准确来源——
+	// 靠轮询 State() 反推会漏掉 half-open 这种中间态。
+	OnBreakerStateChange func(from, to string)
 	// Logger 覆盖默认 logger。
 	Logger logx.Logger
 }
@@ -222,7 +235,7 @@ func New(opts Options) (*Client, error) {
 			},
 		},
 		retry:            rcfg,
-		breaker:          breaker.NewBreaker("miwifi-router"),
+		breaker:          newBreaker(opts.Host, opts.OnBreakerStateChange),
 		baseTimeout:      timeout,
 		stokTTLValue:     ttl,
 		timeoutOverrides: opts.EndpointTimeouts,
@@ -240,9 +253,19 @@ func IsRetryable(err error) bool {
 	if err == nil {
 		return false
 	}
-	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
+	if oerr.Is(err, context.Canceled) || oerr.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	// 熔断打开时更不该重试：每次尝试都会立刻拿到 ErrCircuitOpen，
+	// 走完整个退避序列也等不到路由器恢复——纯浪费一次采集的预算。
+	//
+	// 上游 concurrency#377 把这条收进了默认 Classifier（哨兵优先于状态码）。
+	// 但本项目用的是自定义 IsRetryable，默认 Classifier 的修正不会自动
+	// 覆盖到这里——所以必须自己写上，否则升级了也享受不到。
+	if oerr.Is(err, breaker.ErrCircuitOpen) {
+		return false
+	}
+
 	// 这三类重试只会重复同一个必然失败的动作：
 	//
 	//   - 端点不存在（404/501）：固件压根没这个接口，问一万次也是 404。
@@ -251,9 +274,9 @@ func IsRetryable(err error) bool {
 	//   - stok 失效：call() 有专门的「换新 stok 再试一次」自愈路径，
 	//     在这里再重试 3 次等于拿同一个已失效的 stok 撞 3 次墙。
 	//   - 错误信封：路由器明说 code != 0，重试同样的请求没有意义。
-	if stderrors.Is(err, ErrEndpointMissing) ||
-		stderrors.Is(err, ErrStokInvalid) ||
-		stderrors.Is(err, ErrAPIError) {
+	if oerr.Is(err, ErrEndpointMissing) ||
+		oerr.Is(err, ErrStokInvalid) ||
+		oerr.Is(err, ErrAPIError) {
 		return false
 	}
 	return true
@@ -401,11 +424,36 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 
 var (
 	// ErrHTTPStatus 表示路由器返回了非 2xx 且不是鉴权失败的状态码。
-	ErrHTTPStatus = stderrors.New("miwifi: 路由器返回非 2xx")
+	ErrHTTPStatus = oerr.New("miwifi: 路由器返回非 2xx")
 	// ErrEndpointMissing 表示该固件压根没有这个接口（HTTP 404/501）。
 	// 与 ErrHTTPStatus 分开，是因为它的正确处置是「别再问了」而不是「重试」。
-	ErrEndpointMissing = stderrors.New("miwifi: 该固件不提供此接口")
+	ErrEndpointMissing = oerr.New("miwifi: 该固件不提供此接口")
 )
+
+// newBreaker 构造熔断器，挂上 host 维度标签与状态迁移回调。
+func newBreaker(host string, onChange func(from, to string)) breaker.Breaker {
+	opts := []breaker.BreakerOption{}
+	if host != "" {
+		opts = append(opts, breaker.WithBreakerLabels(map[string]string{"host": host}))
+	}
+	if onChange != nil {
+		opts = append(opts, breaker.WithBreakerStateChangeEvent(func(ev breaker.StateChangeEvent) {
+			onChange(ev.From.String(), ev.To.String())
+		}))
+	}
+	return breaker.NewBreaker("miwifi-router", opts...)
+}
+
+// BreakerState 返回熔断器当前状态（"closed" / "open" / "half-open"）。
+//
+// 「路由器采不到数据」有两种完全不同的形态，运维处置方式也不同：
+//
+//   - closed：请求真的发出去了但失败了 → 网络或路由器本身的问题
+//   - open：本地直接拒绝，压根没发请求 → 已经熔断，重试没有意义
+//
+// 把它暴露出来，指标与 /routers 就能区分这两种形态，而不是只看到一句
+// "circuit breaker is open"。
+func (c *Client) BreakerState() string { return c.breaker.State().String() }
 
 // isTransportError 判断错误是否属于「路由器可能暂时不可用」这一类。
 //
@@ -415,15 +463,15 @@ func isTransportError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if stderrors.Is(err, ErrHTTPStatus) ||
-		stderrors.Is(err, ErrStokInvalid) ||
-		stderrors.Is(err, ErrEndpointMissing) {
+	if oerr.Is(err, ErrHTTPStatus) ||
+		oerr.Is(err, ErrStokInvalid) ||
+		oerr.Is(err, ErrEndpointMissing) {
 		return false
 	}
 	// *url.Error 实现了 net.Error（Timeout/Temporary），这一条已经覆盖
 	// http.Client.Do 返回的全部传输层错误，无需再单独 As *url.Error。
 	var netErr net.Error
-	return stderrors.As(err, &netErr)
+	return oerr.As(err, &netErr)
 }
 
 // call 调用一个带 stok 的 API 并把结果解码到 out。
@@ -434,7 +482,7 @@ func isTransportError(err error) bool {
 // 整轮采集全废。
 func (c *Client) call(ctx context.Context, path string, out any) error {
 	err := c.callWithRetry(ctx, path, out)
-	if !stderrors.Is(err, ErrStokInvalid) {
+	if !oerr.Is(err, ErrStokInvalid) {
 		return err
 	}
 	return c.callWithRetry(ctx, path, out)
@@ -454,7 +502,7 @@ func (c *Client) callWithRetry(ctx context.Context, path string, out any) error 
 		resetTarget(out)
 
 		err = c.getJSON(ctx, fmt.Sprintf("/cgi-bin/luci/;stok=%s/%s", stok, path), out, c.endpointTimeout(path))
-		if stderrors.Is(err, ErrStokInvalid) {
+		if oerr.Is(err, ErrStokInvalid) {
 			c.invalidate(stok)
 		}
 		return err

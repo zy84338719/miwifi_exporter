@@ -2,12 +2,13 @@ package router_test
 
 import (
 	"context"
-	stderrors "errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/oekit/concurrency/breaker"
 	"github.com/oekit/concurrency/retry"
+	oerr "github.com/oekit/pkg/errors"
 
 	"github.com/helloworlde/miwifi-exporter/internal/router"
 	"github.com/helloworlde/miwifi-exporter/internal/testutil"
@@ -226,9 +227,13 @@ func TestIsRetryable(t *testing.T) {
 		{"nil", nil, false},
 		{"context 取消", context.Canceled, false},
 		{"context 超时", context.DeadlineExceeded, false},
-		{"包装过的 ctx 取消", stderrors.New("wrap: " + context.Canceled.Error()), true},
+		{"包装过的 ctx 取消", oerr.New("wrap: " + context.Canceled.Error()), true},
 		{"登录失败", router.ErrLoginFailed, true},
 		{"HTTP 5xx", router.ErrHTTPStatus, true},
+		// 熔断打开后每次尝试都会立刻拿到 ErrCircuitOpen，
+		// 重试只是白等完整个退避序列——等不到路由器恢复。
+		{"熔断打开", breaker.ErrCircuitOpen, false},
+		{"包装过的熔断打开", oerr.Wrap(breaker.ErrCircuitOpen, "包装"), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

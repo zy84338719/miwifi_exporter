@@ -2,6 +2,7 @@ package collector
 
 import (
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/oekit/logx"
@@ -31,6 +32,28 @@ type selfMetrics struct {
 	endpointDisabled  *prometheus.GaugeVec
 	snapshotAge       *prometheus.GaugeVec
 	routerUp          *prometheus.GaugeVec
+	// breakerState 是熔断器当前状态；breakerTransitions 是状态迁移计数。
+	//
+	// 为什么值得单独一族：「路由器采不到数据」有两种完全不同的形态——
+	// 熔断前是「请求发出去了但失败」（网络/路由器的问题），
+	// 熔断后是「本地直接拒绝、压根没发请求」（重试无意义）。
+	// 不把它们分开，只能在 /routers 里读到一句 "circuit breaker is open"。
+	breakerState       *prometheus.GaugeVec
+	breakerTransitions *prometheus.CounterVec
+	// breakerStateFn 是熔断状态的读取入口（见 selfMetricOptions.BreakerState）。
+	breakerStateFn func() string
+	// lastBreakerState 记住上一次观察到的熔断状态，用来识别状态迁移。
+	//
+	// 初值 -1 表示「还没观察过」——首次采集不计入迁移次数，
+	// 否则每次重启都会凭空多出一次「unknown→closed」的假迁移。
+	lastBreakerState atomic.Int32
+
+	// scrapeShared 统计「本次 scrape 复用了并发中的另一轮采集」的次数。
+	//
+	// Prometheus 并不保证同一 target 不会被并发拉取，而每轮真采集都会打
+	// 十个路由器接口——对家用路由器是实打实的负担。折叠到底生效没有，
+	// 此前只能靠耗时猜（上游 concurrency#18 补的 DoShared 给了确定信号）。
+	scrapeShared *prometheus.CounterVec
 	// prof 用于在 Collect 时现算 endpoint_supported。
 	//
 	// 为什么不放在 Observe 里更新：Observe 是被**另一个** Collector
@@ -51,6 +74,13 @@ type selfMetricOptions struct {
 	Prof      *profile.Instance
 	Host      string
 	Logger    logx.Logger
+	// BreakerState 返回底层熔断器当前状态（"closed"/"open"/"half-open"）。
+	//
+	// 刻意做成「由 selfMetrics 自己去拉」而不是「由 Collector.Collect 推过来」：
+	// prometheus.Registry 用 map 存 collector，Gather 时的收集顺序**不确定**，
+	// 推法会让指标随机滞后一拍（同一个坑 endpoint_supported 已经踩过）。
+	// 自己拉就没有顺序问题。
+	BreakerState func() string
 }
 
 // buildInfo 是 exporter 的构建信息。
@@ -133,10 +163,24 @@ func newSelfMetrics(opts selfMetricOptions) *selfMetrics {
 			Namespace: ns, Subsystem: exporter, Name: "router_up",
 			Help: "该路由器最近一次采集是否可达（1/0）",
 		}, []string{"host"}),
-		prof: opts.Prof,
-		host: opts.Host,
-		mode: opts.Mode,
+		breakerState: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: ns, Subsystem: exporter, Name: "breaker_state",
+			Help: "该路由器的熔断器状态（0=closed 正常放行，1=open 熔断中请求被本地拒绝，2=half-open 半开探测中）",
+		}, []string{"host"}),
+		breakerTransitions: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: ns, Subsystem: exporter, Name: "breaker_transitions_total",
+			Help: "熔断器状态迁移累计次数，按迁移两端（from/to）分类",
+		}, []string{"host", "from", "to"}),
+		scrapeShared: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: ns, Subsystem: exporter, Name: "scrape_shared_total",
+			Help: "复用并发中采集结果的 scrape 次数（未真的去问路由器）",
+		}, []string{"host", "mode"}),
+		prof:           opts.Prof,
+		host:           opts.Host,
+		mode:           opts.Mode,
+		breakerStateFn: opts.BreakerState,
 	}
+	m.lastBreakerState.Store(breakerStateUnknown)
 
 	h := opts.Host
 	// 让这些指标在第一次采集之前就存在于 /metrics 里。
@@ -159,6 +203,8 @@ func newSelfMetrics(opts selfMetricOptions) *selfMetrics {
 	}
 	m.snapshotAge.WithLabelValues(h).Set(0)
 	m.routerUp.WithLabelValues(h).Set(0)
+	m.breakerState.WithLabelValues(h).Set(float64(breakerClosed))
+	m.scrapeShared.WithLabelValues(h, opts.Mode)
 
 	return m
 }
@@ -183,10 +229,17 @@ func (m *selfMetrics) Describe(ch chan<- *prometheus.Desc) {
 	m.endpointDisabled.Describe(ch)
 	m.snapshotAge.Describe(ch)
 	m.routerUp.Describe(ch)
+	m.breakerState.Describe(ch)
+	m.breakerTransitions.Describe(ch)
+	m.scrapeShared.Describe(ch)
 }
 
 // Collect 供 prometheus.Collector 接口使用。
 func (m *selfMetrics) Collect(ch chan<- prometheus.Metric) {
+	// 熔断状态在这里现读现算：它与其它 gauge 同属一次 Gather，
+	// 不会出现「这个指标是上一轮的、那个指标是这一轮的」的错位。
+	m.observeBreaker()
+
 	// 在自己的 Collect 里刷新，保证本次抓取看到的就是当前 profile 状态。
 	// 先整体重置：reason 是标签值，停采原因变了之后旧标签组合必须消失，
 	// 否则同一个端点会同时挂着两个 reason=1 的序列。
@@ -235,6 +288,36 @@ func (m *selfMetrics) Collect(ch chan<- prometheus.Metric) {
 	m.endpointDisabled.Collect(ch)
 	m.snapshotAge.Collect(ch)
 	m.routerUp.Collect(ch)
+	m.breakerState.Collect(ch)
+	m.breakerTransitions.Collect(ch)
+	m.scrapeShared.Collect(ch)
+}
+
+// observeBreaker 把熔断器当前状态写进指标，并识别状态迁移。
+//
+// 迁移的识别是「上一轮观察到的状态」与「这一轮」的比较：状态变了就记一次
+// from→to。这是轮询式判定，会漏掉一个采集周期内完成的 open→half-open→closed
+// 快速往返——但那种情况本来就是「熔断没真正生效」，漏记反而更接近真相。
+// 精确到时刻的迁移时刻由 router 层的熔断事件回调打进日志，两处互补。
+func (m *selfMetrics) observeBreaker() {
+	if m.breakerStateFn == nil {
+		return
+	}
+	state := m.breakerStateFn()
+	code := breakerStateCode(state)
+	if code == breakerStateUnknown {
+		return
+	}
+	prev := int(m.lastBreakerState.Swap(int32(code)))
+	m.breakerState.WithLabelValues(m.host).Set(float64(code))
+	if prev != breakerStateUnknown && prev != code {
+		m.breakerTransitions.WithLabelValues(m.host, breakerStateName(prev), state).Inc()
+	}
+}
+
+// ObserveScrapeShared 记一次「复用了并发中的采集结果」。
+func (m *selfMetrics) ObserveScrapeShared(host, mode string) {
+	m.scrapeShared.WithLabelValues(host, mode).Inc()
 }
 
 // Observe 把一轮采集的结果写进自监控指标。

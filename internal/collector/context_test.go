@@ -29,7 +29,8 @@ func newBlockingSource() *blockingSource {
 	}
 }
 
-func (b *blockingSource) Mode() string { return "pull" }
+func (b *blockingSource) Mode() string         { return "pull" }
+func (b *blockingSource) BreakerState() string { return "closed" }
 
 func (b *blockingSource) Collect(ctx context.Context) *router.Snapshot {
 	close(b.started)

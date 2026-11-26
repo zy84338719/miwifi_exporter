@@ -24,6 +24,10 @@ type Source interface {
 	Collect(ctx context.Context) *router.Snapshot
 	// Mode 返回 "pull" 或 "poll"，用于自监控指标的 mode 标签。
 	Mode() string
+	// BreakerState 返回底层熔断器当前状态（"closed"/"open"/"half-open"）。
+	//
+	// 空串表示该 Source 没有熔断器（如测试替身），此时不产出熔断指标。
+	BreakerState() string
 }
 
 // CollectorOptions 是 Collector 的构造参数。
@@ -126,7 +130,7 @@ func New(opts CollectorOptions) (*Collector, error) {
 		d = newDescs(ns)
 	}
 
-	return &Collector{
+	c := &Collector{
 		d:      d,
 		build:  newBuildInfo(ns, opts.Version),
 		host:   opts.Host,
@@ -135,9 +139,11 @@ func New(opts CollectorOptions) (*Collector, error) {
 		self: newSelfMetrics(selfMetricOptions{
 			Namespace: ns, Mode: opts.Source.Mode(), Version: opts.Version,
 			Prof: prof, Host: opts.Host, Logger: logger,
+			BreakerState: opts.Source.BreakerState,
 		}),
 		logger: logger,
-	}, nil
+	}
+	return c, nil
 }
 
 // Self 返回自监控指标，供单独注册到 registry。
@@ -178,9 +184,15 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	ctx := c.takeRequestContext()
 	start := time.Now()
 
-	snap, err := c.flight.Do(ctx, "scrape", func(cctx context.Context) (*router.Snapshot, error) {
+	snap, shared, err := c.flight.DoShared(ctx, "scrape", func(cctx context.Context) (*router.Snapshot, error) {
 		return c.source.Collect(cctx), nil
 	})
+	// 折叠命中：这次 scrape 复用了并发中的另一轮采集，没有真的去问路由器。
+	// 这个信号此前只能靠耗时猜——上游 concurrency#18 补的 DoShared 把它变成了
+	// 一个可以计数的确定事实。
+	if shared {
+		c.self.ObserveScrapeShared(c.host, c.source.Mode())
+	}
 
 	// 客户端先走了一步（Prometheus 超时断开）不算路由器的故障，
 	// 因此这一轮不写自监控指标——否则 router_up 会被一个「没人要的结果」
@@ -188,11 +200,11 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	if ctx.Err() == nil {
 		c.self.Observe(c.source.Mode(), time.Since(start), snap)
 	} else {
-		c.logger.Debug("抓取被客户端取消，不计入自监控指标", "err", ctx.Err().Error())
+		c.logger.Debug("抓取被客户端取消，不计入自监控指标", logx.ErrKey, ctx.Err().Error())
 	}
 
 	if err != nil && ctx.Err() == nil {
-		c.logger.Error("采集失败", "err", err.Error())
+		c.logger.Error("采集失败", logx.ErrKey, err.Error())
 	}
 	if snap == nil {
 		return
@@ -200,6 +212,40 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 
 	c.build.Collect(ch)
 	c.Emit(ch, snap)
+}
+
+// 熔断状态的数值编码。与 breaker.State 的取值一一对应。
+const (
+	breakerStateUnknown = -1
+	breakerClosed       = 0
+	breakerOpen         = 1
+	breakerHalfOpen     = 2
+)
+
+// breakerStateName 把熔断状态编码翻回名字。
+func breakerStateName(code int) string {
+	switch code {
+	case breakerOpen:
+		return "open"
+	case breakerHalfOpen:
+		return "half-open"
+	default:
+		return "closed"
+	}
+}
+
+// breakerStateCode 把熔断状态名翻成数值编码。
+func breakerStateCode(name string) int {
+	switch name {
+	case "open":
+		return breakerOpen
+	case "half-open":
+		return breakerHalfOpen
+	case "closed":
+		return breakerClosed
+	default:
+		return breakerStateUnknown
+	}
 }
 
 // MarkUnreachable 在采集异常中止时把该路由器明确标成不可达。
@@ -356,7 +402,7 @@ func (c *Collector) emitWANAddresses(ch chan<- prometheus.Metric, s *router.Snap
 					"host", host, "ip", ipv4.IP)
 			} else {
 				c.logger.Warn("WAN IPv4 掩码不可解析，已跳过该掩码序列",
-					"host", host, "ip", ipv4.IP, "mask", ipv4.Mask, "err", err.Error())
+					"host", host, "ip", ipv4.IP, "mask", ipv4.Mask, logx.ErrKey, err.Error())
 			}
 			continue
 		}
