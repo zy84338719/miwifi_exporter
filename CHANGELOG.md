@@ -2,6 +2,74 @@
 
 ## Unreleased
 
+## 1.20.0
+
+### 升级：oekit 全模块升到最新，并吃到上游改进
+
+| 模块 | 升级前 | 升级后 |
+|---|---|---|
+| bootstrap | v0.7.0 | **v0.7.15** |
+| concurrency | v0.31.0 | **v0.40.0** |
+| core | v0.13.5 | **v0.18.0** |
+| hertz | v0.11.0 | **v0.14.2** |
+| logx | v0.8.12 | **v0.12.1** |
+| middleware | v0.14.1 | **v0.23.1** |
+| pkg | v0.41.0 | **v0.61.5** |
+
+主代码**零改动**编译通过（唯一的编译期破坏是测试里用到的
+`healthz.ResetForTest` 被上游收进包内，改用 `healthz.DeregisterCheck`）。
+但升级不是目的——下面每一条都是**因为升级才能做**的事。
+
+#### 熔断状态第一次可观测（concurrency v0.38.0 / v0.40.0）
+
+以前「路由器采不到数据」只有一种表现：一句 `circuit breaker is open` 躺在
+错误文本里。它和「路由器回了 404」「stok 失效」在指标上长得一模一样。
+
+上游给熔断器补了结构化钩子（`WithBreakerStateChangeEvent`、
+`WithBreakerLabels`）与 `State()` 读取口，于是新增三条指标：
+
+| 指标 | 用途 |
+|---|---|
+| `miwifi_exporter_breaker_state{host}` | 当前状态：0=closed / 1=open / 2=half-open |
+| `miwifi_exporter_breaker_transitions_total{host,from,to}` | 状态迁移累计次数 |
+| `miwifi_exporter_scrape_shared_total{host,mode}` | 复用并发中采集结果的 scrape 次数 |
+
+熔断器还挂上了 `host` 维度标签——此前所有路由器的熔断器都叫同一个名字
+`miwifi-router`，两台同时熔断时指标无法归因。
+
+「这次 scrape 复用了并发中的那一轮」此前只能靠耗时猜：
+上游 concurrency#18 补的 `DoShared` 把它变成了一个可以计数的确定事实。
+
+#### 熔断打开时不再空烧重试（concurrency v0.40.0）
+
+上游把「开闸错误默认不可重试」收进了**默认** Classifier
+（`Classifier` 哨兵优先于状态码）。而本项目用的是**自定义**
+`IsRetryable`——上游的修正不会自动覆盖到我们身上，所以自己补上了：
+
+熔断打开后每次尝试都立刻拿到 `ErrCircuitOpen`，走完整个退避序列也等不到
+路由器恢复。改前一轮采集要白等 0.6s 退避，改后立刻返回。
+
+#### 关停期探针立刻失败（bootstrap v0.7.x）
+
+新增 `internal/shutdown` 包，关停序列一开始就把探针标记为已关闭：
+`/healthz` 与 `/readyz` 立刻返 503，让上游（K8s Service / 反向代理）
+先把这个实例从流量里摘掉，再慢慢收尾——不再有「还在接流量但已经在关停」的窗口。
+
+资源**注册顺序**是关键：lifecycle 的 closer 按注册顺序关闭，
+这个钩子必须排在 HTTP server 之前。
+
+#### 探活路径走上游单源（middleware v0.18+）
+
+豁免路径不再自己抄一份，改用 `mw.InfraPaths()`（上游把可变切片收口成了
+返回独立副本的函数）。上游新增标准路径时不必再手工同步。
+
+#### errors 包与日志字段名收口（pkg v0.61.5 / logx）
+
+- `pkg/errors.New` 补齐（正是本项目在 oekit/pkg#8 里提的需求）：
+  哨兵错误不必再「标准库 errors + oekit errors」双 import。
+- `logx.ErrKey` 收口错误字段名：日志里的 `"err"` 改成常量，
+  不再各处各写字符串字面量。
+
 ### 新增：家庭网络总览 dashboard
 
 `deploy/grafana/home-network-dashboard.json`（17 个面板）把 **iKuai（出口路由）**
@@ -13,8 +81,10 @@
 
 ---
 
-> **1.19.5 是当前最新版本**。它补上 exporter 自身的运行时指标，并把 dashboard
-> 与仓库里已有的 ikuai 那套对齐成同一风格。1.19.3/1.19.4 补的**可观测性**
+> **1.20.0 是当前最新版本**。它把 oekit 全模块升到最新并吃到上游改进
+> （熔断状态可观测、并发折叠可计数、关停期探针立刻失败），
+> 同时带上一直挂在 Unreleased 的家庭网络总览 dashboard。
+> 1.19.5 补的 exporter 运行时指标、1.19.3/1.19.4 补的**可观测性**
 > （端点停采状态、故障日志降噪、运行期差异巡检）、1.19.2 修的「静默假零」
 > 与 1.19.0 的**破坏性变更**（一批聚合指标改为「有条件导出」）仍然适用。
 
