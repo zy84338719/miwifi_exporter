@@ -96,8 +96,16 @@ func New(opts Options) (*server.Hertz, error) {
 	// middleware v0.8.0 起 SkipPaths 已贯通 Response（见 oekit/middleware#15），
 	// 「一键标准栈」终于能直接用在带标准协议端点的服务上了。
 	//
-	// skipPaths 必须包含 /routers：它返回裸 JSON 数组，被包壳后 curl | jq 就不好用。
-	skipPaths := []string{cfg.MetricsPath, "/healthz", "/livez", "/readyz", "/routers", "/"}
+	// 探活与标准协议端点用上游 mw.InfraPaths() 给出的单一清单
+	// （/metrics /healthz /livez /readyz /ping /health /ready /buildVersion），
+	// 本项目再补上自己的 /routers 与首页。
+	//
+	// 走上游清单而不是自己抄一份：探活路径是「所有中间件共用同一份豁免面」的
+	// 契约（middleware#187 起 SkipPaths 语义在 Response / AccessLog /
+	// RateLimit 三处同源），上游新增标准路径时不必再手工同步一遍。
+	//
+	// /routers 必须豁免：它返回裸 JSON 数组，被包壳后 curl | jq 就不好用。
+	skipPaths := mergePaths(mw.InfraPaths(), []string{cfg.MetricsPath, "/routers", "/"})
 	for _, m := range mw.DefaultMiddleware(mw.StackConfig{SkipPaths: skipPaths}) {
 		h.Use(m)
 	}
@@ -143,6 +151,29 @@ func New(opts Options) (*server.Hertz, error) {
 
 // readyCheckName 是 readiness 检查在 healthz 注册表里的名字。
 const readyCheckName = "exporter"
+
+// mergePaths 合并多组路径并去重，保留首次出现的顺序。
+//
+// 去重不是洁癖：cfg.MetricsPath 默认就是 "/metrics"，而它已经在
+// mw.InfraPaths() 里了。不去重虽然不影响匹配结果，但清单里出现两条一样的
+// 路径会让后来读代码的人以为「有两个不同的豁免规则」。
+func mergePaths(groups ...[]string) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, len(groups)*4)
+	for _, g := range groups {
+		for _, p := range g {
+			if p == "" {
+				continue
+			}
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // healthHandler 处理 /healthz 与 /readyz。
 //
