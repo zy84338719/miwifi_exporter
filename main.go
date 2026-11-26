@@ -22,6 +22,7 @@ import (
 	"github.com/helloworlde/miwifi-exporter/internal/collector"
 	"github.com/helloworlde/miwifi-exporter/internal/config"
 	"github.com/helloworlde/miwifi-exporter/internal/server"
+	"github.com/helloworlde/miwifi-exporter/internal/shutdown"
 )
 
 // version 由构建时 -ldflags "-X main.version=..." 注入。
@@ -34,7 +35,7 @@ func main() {
 	if err := run(); err != nil {
 		// 此时 logx 可能尚未初始化，双写一份到 stderr 保证原因不丢。
 		fmt.Fprintf(os.Stderr, "miwifi-exporter 启动失败: %v\n", err)
-		logx.Error("启动失败", "err", err.Error())
+		logx.Error("启动失败", logx.ErrKey, err.Error())
 		os.Exit(1)
 	}
 }
@@ -71,7 +72,7 @@ func run() error {
 	// 用 ParseLogLevelOr：认不出来就用 info，但把问题说出来。
 	level := logx.ParseLogLevelOr(cfg.LogLevel, logx.LevelInfo)
 	if _, err := logx.ParseLogLevel(cfg.LogLevel); err != nil {
-		logx.Warn("LOG_LEVEL 无法识别，已回退到 info", "value", cfg.LogLevel, "err", err.Error())
+		logx.Warn("LOG_LEVEL 无法识别，已回退到 info", "value", cfg.LogLevel, logx.ErrKey, err.Error())
 	}
 	logx.SetDefault(logx.NewStdLogger(server.ServiceName, level))
 
@@ -164,6 +165,16 @@ func serve(cfg *config.Config, logger logx.Logger, level logx.Level) error {
 	}
 
 	return b.Run(func(app *bootstrap.App) error {
+		// 关停一开始就把探针打成不健康：/readyz 与 /healthz 立刻返 503，
+		// 让上游（K8s Service / 反向代理 / 负载均衡）先把这个实例摘掉，
+		// 再慢慢收尾——否则会出现「还在接流量但已经在关停」的窗口。
+		//
+		// 上游 bootstrap v0.7.x 的 healthz.MarkClosed 就是为这个场景准备的。
+		//
+		// **注册顺序很关键**：lifecycle 的 closer 按注册顺序关闭，
+		// 先注册的先关。这个必须排在 HTTP server 之前——反过来注册的话，
+		// server 已经停了，探针也就没人问了。
+		app.AddResource("healthz-closed", shutdown.MarkHealthzClosed)
 		app.AddResource("routers", set.Close)
 		set.StartBackground(app)
 
