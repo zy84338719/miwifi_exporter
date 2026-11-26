@@ -427,7 +427,14 @@ miwifi_exporter_snapshot_age_seconds > 120
 
 # 抓取持续失败
 increase(miwifi_exporter_scrape_total{result!="success"}[10m]) > 0
+
+# 熔断器打开：请求被本地直接拒绝（压根没发往路由器）
+miwifi_exporter_breaker_state > 0
 ```
+
+> `breaker_state` 与 `router_up` 不是一回事：`router_up=0` 只说「采不到数据」，
+> `breaker_state=1` 进一步说明失败是**传输层**的（路由器离线或链路中断），
+> 熔断器已经停止向它发请求了。熔断打开期间重试是没有意义的。
 
 ### 指标基数
 
