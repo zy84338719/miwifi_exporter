@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **「家庭网络总览」看板补出口侧 WAN 质量与物理链路面板**（7 个，17 → 24）：
+  一排 stat（出口 WAN 延迟 / 抖动 / 丢包率、物理链路健康、物理链路速率）
+  加两条曲线（WAN 质量趋势、物理链路速率明细）。
+  数据源是 ikuai_exporter v1.3.0 新增的
+  `ikuai_wan_rtt_ms` / `ikuai_wan_jitter_ms` / `ikuai_wan_drop_rate` 与
+  `ikuai_interface_link_up` / `ikuai_interface_speed_mbps`。
+  跨设备总览按仓库分工放在本仓，ikuai_exporter 仓只放告警规则。
+  看板 24 个面板 32 条 PromQL 全部对着两台采集机的真实 `/metrics`
+  （ikuai 9101 + miwifi 9001）校验过可求值，聚合取值也实算核对过。
+
 ## 1.20.0
 
 ### 升级：oekit 全模块升到最新，并吃到上游改进
