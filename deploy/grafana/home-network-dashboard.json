@@ -1156,8 +1156,8 @@
       },
       "targets": [
         {
-          "expr": "min(ikuai_interface_link_up)",
-          "legendFormat": "最差链路",
+          "expr": "max by (router, interface) (ikuai_interface_link_up)",
+          "legendFormat": "{{router}}/{{interface}}",
           "refId": "A"
         }
       ],
