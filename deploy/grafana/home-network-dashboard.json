@@ -1156,7 +1156,7 @@
       },
       "targets": [
         {
-          "expr": "max by (router, interface) (ikuai_interface_link_up{site=~\"$site\"})",
+          "expr": "ikuai_interface_link_state{site=~\"$site\"}",
           "legendFormat": "{{router}}/{{interface}}",
           "refId": "A"
         }

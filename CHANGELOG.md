@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- **「出口物理链路健康」面板改用接口级指标**：改为
+  `ikuai_interface_link_state{site=~"$site"}`（ikuai_exporter v1.3.1 新增）。
+  原先写的是 `max by (router, interface) (ikuai_interface_link_up{...})`——
+  语义对，但要求使用者知道「一个逻辑接口可绑多个物理口」这条规则
+  （真机 .71 的 lan1 绑 eth0,eth3,eth4，eth0 未插线但 lan1 正常工作）。
+  改用 exporter 直接算好的接口级指标后，PromQL 里不再有聚合修饰符，
+  也不会因为写错聚合方式而误报。
+
 ### Added
 
 - **「家庭网络总览」看板补出口侧 WAN 质量与物理链路面板**（7 个，17 → 24）：
