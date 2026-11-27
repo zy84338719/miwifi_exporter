@@ -6,7 +6,7 @@
 |---|---|---|
 | `prometheus/miwifi-alerts.yaml` | Prometheus 告警规则（9 条） | 见下 |
 | `grafana/miwifi-dashboard.json` | Grafana dashboard（19 个面板） | Grafana → Dashboards → Import → Upload JSON |
-| `grafana/home-network-dashboard.json` | **家庭网络总览**（17 个面板，跨两套 exporter） | 同上 |
+| `grafana/home-network-dashboard.json` | **家庭网络总览**（24 个面板，跨两套 exporter） | 同上 |
 
 > 告警规则与 dashboard 里的每个指标名、每个 label 名，都对着线上真实
 > `/metrics` 输出校验过（46 条查询 + 16 条规则，全部命中真实存在的指标）。

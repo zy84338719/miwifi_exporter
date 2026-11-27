@@ -35,7 +35,7 @@
       },
       "targets": [
         {
-          "expr": "min(ikuai_up)",
+          "expr": "min(ikuai_up{site=~\"$site\"})",
           "legendFormat": "出口",
           "refId": "A"
         }
@@ -94,7 +94,7 @@
       },
       "targets": [
         {
-          "expr": "sum(miwifi_exporter_router_up)",
+          "expr": "sum(miwifi_exporter_router_up{site=~\"$site\"})",
           "legendFormat": "内网",
           "refId": "A"
         }
@@ -153,7 +153,7 @@
       },
       "targets": [
         {
-          "expr": "count(up{job=~\"ikuai.*|miwifi.*\"})",
+          "expr": "count(up{job=~\"ikuai.*|miwifi.*\", site=~\"$site\"})",
           "legendFormat": "实例",
           "refId": "A"
         }
@@ -212,7 +212,7 @@
       },
       "targets": [
         {
-          "expr": "sum(ikuai_devices_online_total)",
+          "expr": "sum(ikuai_devices_online_total{site=~\"$site\"})",
           "legendFormat": "设备",
           "refId": "A"
         }
@@ -271,7 +271,7 @@
       },
       "targets": [
         {
-          "expr": "count(miwifi_device_online_time)",
+          "expr": "count(miwifi_device_online_time{site=~\"$site\"})",
           "legendFormat": "终端",
           "refId": "A"
         }
@@ -330,7 +330,7 @@
       },
       "targets": [
         {
-          "expr": "sum(ikuai_connections_total)",
+          "expr": "sum(ikuai_connections_total{site=~\"$site\"})",
           "legendFormat": "连接",
           "refId": "A"
         }
@@ -389,12 +389,12 @@
       },
       "targets": [
         {
-          "expr": "sum by (router) (ikuai_interface_upload_speed_bytes)",
+          "expr": "sum by (router) (ikuai_interface_upload_speed_bytes{site=~\"$site\"})",
           "legendFormat": "{{router}} 上行",
           "refId": "A"
         },
         {
-          "expr": "sum by (router) (ikuai_interface_download_speed_bytes)",
+          "expr": "sum by (router) (ikuai_interface_download_speed_bytes{site=~\"$site\"})",
           "legendFormat": "{{router}} 下行",
           "refId": "B"
         }
@@ -444,12 +444,12 @@
       },
       "targets": [
         {
-          "expr": "miwifi_wan_upload_speed",
+          "expr": "miwifi_wan_upload_speed{site=~\"$site\"}",
           "legendFormat": "{{host}} 上行",
           "refId": "A"
         },
         {
-          "expr": "miwifi_wan_download_speed",
+          "expr": "miwifi_wan_download_speed{site=~\"$site\"}",
           "legendFormat": "{{host}} 下行",
           "refId": "B"
         }
@@ -499,12 +499,12 @@
       },
       "targets": [
         {
-          "expr": "sum(ikuai_devices_online_total)",
+          "expr": "sum(ikuai_devices_online_total{site=~\"$site\"})",
           "legendFormat": "出口侧在线设备",
           "refId": "A"
         },
         {
-          "expr": "count(miwifi_device_online_time)",
+          "expr": "count(miwifi_device_online_time{site=~\"$site\"})",
           "legendFormat": "内网侧在线终端",
           "refId": "B"
         }
@@ -554,12 +554,12 @@
       },
       "targets": [
         {
-          "expr": "max by (router) (ikuai_cpu_usage_ratio)",
+          "expr": "max by (router) (ikuai_cpu_usage_ratio{site=~\"$site\"})",
           "legendFormat": "{{router}} CPU",
           "refId": "A"
         },
         {
-          "expr": "ikuai_memory_used_kibibytes / ikuai_memory_total_kibibytes",
+          "expr": "ikuai_memory_used_kibibytes{site=~\"$site\"} / ikuai_memory_total_kibibytes{site=~\"$site\"}",
           "legendFormat": "{{router}} 内存占比",
           "refId": "B"
         }
@@ -609,12 +609,12 @@
       },
       "targets": [
         {
-          "expr": "miwifi_cpu_load",
+          "expr": "miwifi_cpu_load{site=~\"$site\"}",
           "legendFormat": "{{host}} CPU 负载",
           "refId": "A"
         },
         {
-          "expr": "miwifi_memory_usage",
+          "expr": "miwifi_memory_usage{site=~\"$site\"}",
           "legendFormat": "{{host}} 内存占比",
           "refId": "B"
         }
@@ -664,12 +664,12 @@
       },
       "targets": [
         {
-          "expr": "sum by (host) (miwifi_device_upload_speed)",
+          "expr": "sum by (host) (miwifi_device_upload_speed{site=~\"$site\"})",
           "legendFormat": "{{host}} 上行",
           "refId": "A"
         },
         {
-          "expr": "sum by (host) (miwifi_device_download_speed)",
+          "expr": "sum by (host) (miwifi_device_download_speed{site=~\"$site\"})",
           "legendFormat": "{{host}} 下行",
           "refId": "B"
         }
@@ -719,12 +719,12 @@
       },
       "targets": [
         {
-          "expr": "ikuai_device_upload_speed_bytes",
+          "expr": "ikuai_device_upload_speed_bytes{site=~\"$site\"}",
           "legendFormat": "{{mac}} 上行",
           "refId": "A"
         },
         {
-          "expr": "ikuai_device_download_speed_bytes",
+          "expr": "ikuai_device_download_speed_bytes{site=~\"$site\"}",
           "legendFormat": "{{mac}} 下行",
           "refId": "B"
         }
@@ -774,12 +774,12 @@
       },
       "targets": [
         {
-          "expr": "process_resident_memory_bytes{job=~\"ikuai.*\"}",
+          "expr": "process_resident_memory_bytes{job=~\"ikuai.*\", site=~\"$site\"}",
           "legendFormat": "ikuai exporter",
           "refId": "A"
         },
         {
-          "expr": "miwifi_exporter_memory_sys_bytes",
+          "expr": "miwifi_exporter_memory_sys_bytes{site=~\"$site\"}",
           "legendFormat": "miwifi exporter",
           "refId": "B"
         }
@@ -829,7 +829,7 @@
       },
       "targets": [
         {
-          "expr": "miwifi_wifi_sta_count",
+          "expr": "miwifi_wifi_sta_count{site=~\"$site\"}",
           "legendFormat": "{{host}} {{band}}",
           "refId": "A"
         }
@@ -879,7 +879,7 @@
       },
       "targets": [
         {
-          "expr": "ikuai_device_info",
+          "expr": "ikuai_device_info{site=~\"$site\"}",
           "legendFormat": "",
           "refId": "A",
           "format": "table",
@@ -929,7 +929,7 @@
       },
       "targets": [
         {
-          "expr": "miwifi_exporter_endpoint_up",
+          "expr": "miwifi_exporter_endpoint_up{site=~\"$site\"}",
           "legendFormat": "",
           "refId": "A",
           "format": "table",
@@ -979,7 +979,7 @@
       },
       "targets": [
         {
-          "expr": "max by (router) (ikuai_wan_rtt_ms)",
+          "expr": "max by (router) (ikuai_wan_rtt_ms{site=~\"$site\"})",
           "legendFormat": "{{router}}",
           "refId": "A"
         }
@@ -1038,7 +1038,7 @@
       },
       "targets": [
         {
-          "expr": "max by (router) (ikuai_wan_jitter_ms)",
+          "expr": "max by (router) (ikuai_wan_jitter_ms{site=~\"$site\"})",
           "legendFormat": "{{router}}",
           "refId": "A"
         }
@@ -1097,7 +1097,7 @@
       },
       "targets": [
         {
-          "expr": "max by (router) (ikuai_wan_drop_rate)",
+          "expr": "max by (router) (ikuai_wan_drop_rate{site=~\"$site\"})",
           "legendFormat": "{{router}}",
           "refId": "A"
         }
@@ -1156,7 +1156,7 @@
       },
       "targets": [
         {
-          "expr": "max by (router, interface) (ikuai_interface_link_up)",
+          "expr": "max by (router, interface) (ikuai_interface_link_up{site=~\"$site\"})",
           "legendFormat": "{{router}}/{{interface}}",
           "refId": "A"
         }
@@ -1215,7 +1215,7 @@
       },
       "targets": [
         {
-          "expr": "max(ikuai_interface_speed_mbps)",
+          "expr": "max(ikuai_interface_speed_mbps{site=~\"$site\"})",
           "legendFormat": "最高协商速率",
           "refId": "A"
         }
@@ -1274,7 +1274,7 @@
       },
       "targets": [
         {
-          "expr": "ikuai_wan_rtt_ms",
+          "expr": "ikuai_wan_rtt_ms{site=~\"$site\"}",
           "legendFormat": "{{router}}/{{interface}} RTT",
           "refId": "A"
         }
@@ -1324,7 +1324,7 @@
       },
       "targets": [
         {
-          "expr": "ikuai_interface_speed_mbps",
+          "expr": "ikuai_interface_speed_mbps{site=~\"$site\"}",
           "legendFormat": "{{router}}/{{interface}}/{{eth}}",
           "refId": "A"
         }
@@ -1380,6 +1380,33 @@
         "multi": false,
         "refresh": 1,
         "regex": "",
+        "skipUrlSync": false
+      },
+      {
+        "name": "site",
+        "label": "站点",
+        "type": "custom",
+        "query": "home,studio",
+        "current": {
+          "text": "home",
+          "value": "home",
+          "selected": true
+        },
+        "options": [
+          {
+            "text": "home",
+            "value": "home",
+            "selected": true
+          },
+          {
+            "text": "studio",
+            "value": "studio",
+            "selected": false
+          }
+        ],
+        "includeAll": false,
+        "multi": false,
+        "hide": 0,
         "skipUrlSync": false
       },
       {
