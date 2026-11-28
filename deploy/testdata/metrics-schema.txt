@@ -1,0 +1,107 @@
+# 采集机真实 /metrics 的「指标名{label 集}」清单（黄金文件）
+#
+# 来源：2026-11-28 实采 .31:9001 + .71:9001（miwifi 1.20.0）+ 四台 ikuai（1.3.1）
+# 用途：deploy/validate-promql.py 的离线基准——CI 里没有采集机可连，
+#       靠这份文件也能拦住「dashboard 引用了不存在的指标」这类静默错误。
+#
+# 实测踩过的两个坑：
+#   1. 家庭网络总览的「出口物理链路健康」面板写的是
+#      ikuai_interface_link_state——这在 ikuai_exporter v1.3.0 上**不存在**
+#      （该指标是 v1.3.1 新增的），面板静默空白，没有任何报错。
+#      ⇒ 根因是「部署的 exporter 版本落后于 dashboard」，不是面板写错。
+#   2. 面板写 ikuai_interface_link_state 时线上 exporter 还没升，
+#      于是「校验脚本报不存在」看起来像面板写错——其实两者都对，
+#      只是版本没对齐。这类问题靠脚本是查不出来的，得对版本。
+#
+ikuai_breaker_state{caller,kind,service}
+ikuai_connections_total{router}
+ikuai_connections{protocol,router}
+ikuai_cpu_temperature_celsius{router}
+ikuai_cpu_usage_ratio{core,router}
+ikuai_device_connections{ip_addr,mac,router}
+ikuai_device_download_bytes_total{ip_addr,mac,router}
+ikuai_device_download_speed_bytes{ip_addr,mac,router}
+ikuai_device_info{comment,hostname,interface,ip_addr,mac,router}
+ikuai_device_upload_bytes_total{ip_addr,mac,router}
+ikuai_device_upload_speed_bytes{ip_addr,mac,router}
+ikuai_devices_online_total{router}
+ikuai_interface_connections{comment,interface,ip_addr,router}
+ikuai_interface_download_bytes_total{comment,interface,ip_addr,router}
+ikuai_interface_download_speed_bytes{comment,interface,ip_addr,router}
+ikuai_interface_duplex{eth,interface,router}
+ikuai_interface_link_state{interface,router}
+ikuai_interface_link_up{eth,interface,router}
+ikuai_interface_ports_up{interface,router}
+ikuai_interface_ports{interface,router}
+ikuai_interface_speed_mbps{eth,interface,router}
+ikuai_interface_upload_bytes_total{comment,interface,ip_addr,router}
+ikuai_interface_upload_speed_bytes{comment,interface,ip_addr,router}
+ikuai_interface_up{comment,interface,ip_addr,router}
+ikuai_memory_buffers_kibibytes{router}
+ikuai_memory_cached_kibibytes{router}
+ikuai_memory_total_kibibytes{router}
+ikuai_memory_used_kibibytes{router}
+ikuai_online_users_total{router}
+ikuai_request_duration_seconds_bucket{le,method,service,target}
+ikuai_request_duration_seconds_count{method,service,target}
+ikuai_request_duration_seconds_sum{method,service,target}
+ikuai_requests_in_flight{method,service,target}
+ikuai_requests_total{method,service,status_code,target}
+ikuai_uptime_seconds{router}
+ikuai_up{router}
+ikuai_version_info{arch,model_name,router,ver_string,version}
+ikuai_wan_drop_rate{interface,router}
+ikuai_wan_jitter_ms{interface,router}
+ikuai_wan_rtt_ms{interface,router}
+miwifi_count_all_without_mash{host}
+miwifi_count_all{host}
+miwifi_count_online_without_mash{host}
+miwifi_count_online{host}
+miwifi_cpu_cores{host}
+miwifi_cpu_load{host}
+miwifi_cpu_mhz{host}
+miwifi_device_connection_type{device_name,host,ip,mac,type}
+miwifi_device_download_speed{device_name,host,ip,is_ap,mac}
+miwifi_device_download_traffic{device_name,host,ip,is_ap,mac}
+miwifi_device_online_time{device_name,host,ip,is_ap,mac}
+miwifi_device_pcontrol{device_name,host,ip,mac}
+miwifi_device_upload_speed{device_name,host,ip,is_ap,mac}
+miwifi_device_upload_traffic{device_name,host,ip,is_ap,mac}
+miwifi_device_wifi_quality{device_name,host,ip,mac}
+miwifi_exporter_breaker_state{host}
+miwifi_exporter_build_info{go_version,version}
+miwifi_exporter_endpoint_disabled{endpoint,host,reason}
+miwifi_exporter_endpoint_duration_seconds{endpoint,host}
+miwifi_exporter_endpoint_errors_total{endpoint,host}
+miwifi_exporter_endpoint_stale{endpoint,host}
+miwifi_exporter_endpoint_supported{endpoint,host}
+miwifi_exporter_endpoint_up{endpoint,host}
+miwifi_exporter_goroutines
+miwifi_exporter_heap_inuse_bytes
+miwifi_exporter_memory_sys_bytes
+miwifi_exporter_router_up{host}
+miwifi_exporter_scrape_duration_seconds{host,mode}
+miwifi_exporter_scrape_shared_total{host,mode}
+miwifi_exporter_scrape_total{host,mode,result}
+miwifi_exporter_snapshot_age_seconds{host}
+miwifi_lan_port_link{host,port}
+miwifi_lan_uptime{host}
+miwifi_mac{host,mac}
+miwifi_memory_total_mb{host}
+miwifi_memory_usage_mb{host}
+miwifi_memory_usage{host}
+miwifi_mesh_cap_count{host}
+miwifi_mesh_re_count{host}
+miwifi_platform{host,platform}
+miwifi_sn{host,sn}
+miwifi_uptime{host}
+miwifi_version{host,version}
+miwifi_wan_download_speed{host}
+miwifi_wan_download_traffic{host}
+miwifi_wan_link_status{host}
+miwifi_wan_negotiation_speed{host}
+miwifi_wan_upload_speed{host}
+miwifi_wan_upload_traffic{host}
+miwifi_wifi_detail{band_list,channel,host,ssid,status}
+miwifi_wifi_device_signal{band,host,mac}
+miwifi_wifi_sta_count{band,host}

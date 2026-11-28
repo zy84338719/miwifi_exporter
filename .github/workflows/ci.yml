@@ -56,6 +56,17 @@ jobs:
       - name: build
         run: go build -trimpath -o /tmp/miwifi-exporter .
 
+      # dashboard / 告警规则里引用了不存在的指标名或 label 名时，
+      # **不会报任何错**——Grafana 面板静默空白，告警规则静默不触发。
+      # 实测踩过：家庭网络总览的「出口物理链路健康」面板写的是
+      # ikuai_interface_link_state，真实指标叫 ikuai_interface_link_up，
+      # 面板一直是空白的，没人发现。
+      #
+      # 这里用仓库里的黄金文件（实采的 /metrics schema）离线校验，
+      # 让这类错误在 CI 里就变红。
+      - name: validate dashboard & alert PromQL
+        run: python3 deploy/validate-promql.py --schema
+
       - name: upload coverage
         if: always()
         uses: actions/upload-artifact@v4
