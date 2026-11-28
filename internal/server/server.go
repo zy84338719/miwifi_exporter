@@ -15,10 +15,8 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/oekit/bootstrap/healthz"
-	ekithertz "github.com/oekit/hertz"
 	hertzmetrics "github.com/oekit/hertz/metrics"
 	"github.com/oekit/logx"
 	mw "github.com/oekit/middleware"
@@ -85,9 +83,15 @@ func New(opts Options) (*server.Hertz, error) {
 	// Hertz 框架自身的日志（连接异常、路由警告）接回 logx，否则会绕过日志门面
 	// 直接打到 stderr，且不带 service 与结构化字段。
 	//
+	// ⚠ 但**不在这里接**——hlog.SetLogger 写的是**进程级全局**，
+	// 而构造函数不该改全局状态：并发调用 New（或前一个 server 还在服务、
+	// 它的 goroutine 正在读那个全局 logger）就是数据竞争。
+	// CI 的 -race 在 2026-11-28 报出过：
+	//   Write at ... by goroutine 250: hlog.SetSystemLogger() ← server.New()
+	// 全局变更属于**进程启动**——已移到 main.go 的 run() 里，进程内只做一次。
+	//
 	// 这里必须传 slog/std 后端，绝不能传 hlog 背端的 Logger——那会形成
 	// adapter → logx → hlog → adapter 的无限递归，直接把进程打到栈溢出。
-	hlog.SetLogger(ekithertz.NewLogger(logx.NewStdLogger(ServiceName+"-http", opts.LogLevel)))
 
 	// 标准栈：TraceID → Recovery → Response → AccessLog。
 	//

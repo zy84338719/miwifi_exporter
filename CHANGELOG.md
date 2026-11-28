@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## 1.21.6
+
+### 修复：数据竞争二——构造函数改全局 logger（hlog.SetLogger）
+
+1.21.5 修掉了 requestid 的竞争，CI 却又报出第二处：
+
+```
+Write at 0x... by goroutine 250:
+  github.com/cloudwego/hertz/pkg/common/hlog.SetSystemLogger()
+  github.com/helloworlde/miwifi-exporter/internal/server.New()
+Previous read at 0x... by goroutine 234:
+  github.com/cloudwego/hertz/pkg/app/server.(*Hertz).Spin()
+```
+
+这一处是**我们自己的代码**：`server.New()` 每次都调 `hlog.SetLogger(...)`，
+而它写的是**进程级全局**。于是「A server 正在 Spin（读那个全局 logger）」
+与「B server.New 把它改掉」构成竞争。
+
+生产环境只有一个 server 所以看不出来；测试里每个用例都建一个就炸——
+而且是**时序依赖** ⇒ 偶发 ⇒ 极易被当成偶发问题放过。
+
+改法：**全局变更属于进程启动，不属于构造函数**。
+`hlog.SetLogger` 移到 `main.go` 的 `run()` 里（进程内只做一次），
+`server.New` 不再碰它。日志桥接的行为完全不变。
+
+测试：新增 `TestServerCreationDoesNotMutateGlobalLogger`——
+并发建 8 个 server（各自 New + Spin），旧实现下**确定性**报出 DATA RACE，
+修复后通过。端口分配用「先全部占住再一起释放」，避免并发用例变成
+端口冲突的假失败。
+
 ## 1.21.5
 
 ### 修复：数据竞争（hertz-contrib/requestid 的包级变量）

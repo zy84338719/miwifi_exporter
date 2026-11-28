@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/oekit/bootstrap"
 	"github.com/oekit/bootstrap/healthz"
 	ekithertz "github.com/oekit/hertz"
@@ -75,6 +76,17 @@ func run() error {
 		logx.Warn("LOG_LEVEL 无法识别，已回退到 info", "value", cfg.LogLevel, logx.ErrKey, err.Error())
 	}
 	logx.SetDefault(logx.NewStdLogger(server.ServiceName, level))
+	// Hertz 框架自身的日志（连接异常、路由警告）接回 logx，否则会绕过日志门面
+	// 直接打到 stderr，且不带 service 与结构化字段。
+	//
+	// 放在**进程启动**处而不是 server.New 里：hlog.SetLogger 写的是进程级全局，
+	// 构造函数改全局状态 ⇒ 并发调用 New、或前一个 server 还在服务（它的 goroutine
+	// 正在读那个全局 logger）就是数据竞争。CI 的 -race 在 2026-11-28 报出过：
+	//   Write at ... by goroutine 250: hlog.SetSystemLogger() ← server.New()
+	//
+	// 这里必须传 slog/std 后端，绝不能传 hlog 背端的 Logger——那会形成
+	// adapter → logx → hlog → adapter 的无限递归，直接把进程打到栈溢出。
+	hlog.SetLogger(ekithertz.NewLogger(logx.NewStdLogger(server.ServiceName+"-http", level)))
 
 	logger := logx.WithService(server.ServiceName)
 	healthz.SetCheckTimeout(cfg.RouterTimeout)
