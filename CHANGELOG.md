@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 1.21.3
+
+### 修复：「还没采到」被算成「整轮采集失败」（补 1.21.2）
+
+1.21.2 把 poll 模式首轮兜底采集去掉了，scrape 不再超时；
+但真机复测发现 `scrape_total{result="failure"}` 仍在涨——
+于是**每次 exporter 重启的启动窗口**都会让
+`MiwifiCollectRepeatedFailure`（整轮采集失败）误报一次。
+
+根因是**改错了地方**：
+
+- `Set.Collect`（多路由器场景真正走的路径）**不走** `Collector.Collect`——
+  它自己起 goroutine 采集、逐台 `Emit`，自监控指标最后统一 Collect；
+- 所以「snap == nil 不计 failure」只改在 `Observe` 里是不够的：
+  Set 这条路径上 `snaps[i] == nil` 会走 `MarkUnreachable()`，
+  而它**正是**会 `scrape_total{result="failure"}.Inc()` 的那个方法；
+- `Observe` 改对了，但被 `MarkUnreachable` 绕过去了。
+
+改法：`Set.Collect` 按「采集 goroutine 有没有跑完」区分两种 nil：
+
+- `done[i] == false`（goroutine 没跑到 defer ⇒ panic 发生在更外层）⇒ **真失败**，
+  记 failure（行为不变）；
+- `done[i] == true`（Source 返回 nil ⇒ poll 首轮还没采完）⇒ **还没采到**，
+  只动 `router_up=0`，不计 failure。新增 `MarkNotReady` 承载这个语义。
+
+「还没采到」的正确表达方式是 `/readyz` 返 503（K8s 不会把流量给它）
+与 `router_up=0`（没采到数据），都不需要靠 scrape 路径去够网络。
+
+测试：Set 层面断言首轮未完成时 `scrape_total{result="failure"}` 为 0、
+`router_up` 为 0；反向验证（换回 `MarkUnreachable`）该测试确实会红。
+
 ## 1.21.2
 
 ### 修复（补 1.21.1）：poll 模式首轮兜底采集不该碰网络

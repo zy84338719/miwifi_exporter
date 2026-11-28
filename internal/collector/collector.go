@@ -267,6 +267,14 @@ func (c *Collector) MarkUnreachable() {
 	c.self.MarkUnreachable()
 }
 
+// MarkNotReady 把该路由器标成「还没采到」（poll 模式首轮后台采集未完成）。
+//
+// 与 MarkUnreachable 分开，是因为「没采到」不等于「采失败了」——
+// 前者是启动窗口的正常状态，不该被算成失败。
+func (c *Collector) MarkNotReady() {
+	c.self.MarkNotReady()
+}
+
 // Emit 把快照编码成指标。多实例场景由 Set 调用。
 func (c *Collector) Emit(ch chan<- prometheus.Metric, snap *router.Snapshot) {
 	c.emit(ch, snap)

@@ -259,14 +259,22 @@ func (s *Set) Collect(ch chan<- prometheus.Metric) {
 	wg.Wait()
 
 	for i, inst := range s.instances {
-		if !done[i] {
-			// goroutine 都没跑到 defer，说明 panic 发生在更外层。
-			s.logger.Error("该路由器的采集 goroutine 异常中止，本轮无数据",
-				"host", inst.Spec.Host)
-		}
 		if snaps[i] == nil {
-			// 明确把它标成不可用，别让「没数据」和「没采到」混为一谈。
-			inst.Metrics.MarkUnreachable()
+			if !done[i] {
+				// goroutine 都没跑到 defer，说明 panic 发生在更外层——真失败。
+				s.logger.Error("该路由器的采集 goroutine 异常中止，本轮无数据",
+					"host", inst.Spec.Host)
+				inst.Metrics.MarkUnreachable()
+			} else {
+				// Source 返回 nil = poll 模式首轮后台采集还没跑完：
+				// 「还没采到」，**不是**「采集失败」。
+				//
+				// 两者处置完全不同：真失败要计入 scrape_total{result="failure"}
+				// （MiwifiCollectRepeatedFailure 据此告警），而「还没采到」只是
+				// 启动窗口的正常状态——那台路由器可能完全健康，只是后台采集
+				// 还没跑完。混为一谈会让**每次 exporter 重启都误报一次**。
+				inst.Metrics.MarkNotReady()
+			}
 			continue
 		}
 		inst.Metrics.Emit(ch, snaps[i])

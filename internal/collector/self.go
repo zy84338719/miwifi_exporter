@@ -251,6 +251,21 @@ func (m *selfMetrics) MarkUnreachable() {
 	m.scrapeTotal.WithLabelValues(m.host, m.mode, "failure").Inc()
 }
 
+// MarkNotReady 把该路由器标成「还没采到」。
+//
+// 与 MarkUnreachable 的区别：那个是「采了但异常中止」——真失败，
+// 要计入 scrape_total{result="failure"}；这个是 poll 模式首轮后台采集
+// 还没跑完，**压根没采过**，什么都不知道。
+//
+// 把后者记成 failure 会让 MiwifiCollectRepeatedFailure 在**每次 exporter
+// 重启**的启动窗口里误报——那台路由器可能完全健康，只是后台采集还没跑完。
+//
+// 只动 router_up：「没采到数据」这件事由它表达，而「还没准备好」由
+// /readyz 表达（503）。
+func (m *selfMetrics) MarkNotReady() {
+	m.routerUp.WithLabelValues(m.host).Set(0)
+}
+
 func (m *selfMetrics) Describe(ch chan<- *prometheus.Desc) {
 	m.scrapeDuration.Describe(ch)
 	m.scrapeTotal.Describe(ch)
