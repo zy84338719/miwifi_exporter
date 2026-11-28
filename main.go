@@ -227,6 +227,7 @@ func buildSpecs(cfg *config.Config) ([]collector.RouterSpec, error) {
 			Password:         r.Password,
 			Profile:          r.EffectiveProfile(cfg.RouterProfile),
 			Timeout:          r.EffectiveTimeout(cfg.RouterTimeout),
+			ScrapeTimeout:    cfg.ScrapeTimeout,
 			Mode:             mode,
 			Interval:         interval,
 			ExcludeEndpoints: r.ExcludeEndpoints,

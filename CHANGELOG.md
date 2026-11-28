@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+## 1.21.4
+
+### 修复：SCRAPE_TIMEOUT 解析了却从未使用（pull 模式的采集预算）
+
+`SCRAPE_TIMEOUT`（默认 15s）一直被 README 写着「pull 模式单次采集上限」，
+排障表里还写着「Prometheus 抓取超时 → 调大 `SCRAPE_TIMEOUT`」——
+**而代码从来没读过它**。用户照着调大它，一点用都没有。
+
+实际发生的事：pull 模式整轮采集的 ctx 用的是 `ROUTER_TIMEOUT`（默认 5s）。
+于是：
+
+- **整轮采集被 5s 砍断**，比设计意图紧得多；
+- **`ENDPOINT_TIMEOUTS=wifi_list=20s` 这类显式放宽在 pull 模式下永远无效**——
+  整轮的 ctx 只有 5s，端点再宽也超不出去；
+- Prometheus 侧若把 `scrape_timeout` 设成 10s（比 exporter 的预算还短），
+  pull 模式必然超时 ⇒ target 判 down ⇒ **MiwifiExporterDown 误报**。
+
+改法：pull 模式的整轮预算改用 `SCRAPE_TIMEOUT`（`ROUTER_TIMEOUT` 仍是
+单请求超时，语义不变）。`RouterSpec` 增加 `ScrapeTimeout` 字段承载它。
+
+配套：studio-prod 的 ScrapeConfig 把 `scrape_timeout` 从 10s 提到 25s
+（> exporter 的 15s 默认预算，留 10s 余量；仍小于 `scrape_interval` 30s）。
+poll 模式不受影响（scrape 只读缓存，毫秒级返回）。
+
+### 告警降噪：端点级告警只在整机还活着时才有意义
+
+实测（2026-11-28 影棚 RP04 的 httpd 卡死）：一台死掉的路由器同时触发
+**1 条 `MiwifiRouterUnreachable` + 9 条 `MiwifiEndpointFailing`**，
+共 10 条告警说同一件事——真正要处理的那条被淹没了。
+
+三条逐端点的告警（`MiwifiEndpointFailing` / `MiwifiEndpointServingStaleValue` /
+`MiwifiEndpointDataStale`）都加上 `and on(host) (miwifi_exporter_router_up == 1)`：
+
+- 整机 dead ⇒ 只剩 `MiwifiRouterUnreachable`（critical）；
+- 某个端点坏但整机还活着 ⇒ 端点级告警照常触发（那才是它的价值）。
+
+测试：假路由器延迟 3s，断言整轮预算取 `SCRAPE_TIMEOUT`（15s 时采得到数据）
+而不是 `ROUTER_TIMEOUT`（5s 时被砍断）。
+
 ## 1.21.3
 
 ### 修复：「还没采到」被算成「整轮采集失败」（补 1.21.2）

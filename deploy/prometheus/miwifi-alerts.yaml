@@ -84,8 +84,16 @@ groups:
 
       # ── 端点持续失败 ───────────────────────────────────────────────
       # 还在采集、但反复失败的端点。
+      # `and on(host) (miwifi_exporter_router_up == 1)`：
+      # **整机都挂了的时候，逐端点的告警没有意义**。
+      # 实测（2026-11-28 影棚 RP04 的 httpd 卡死）：一台死掉的路由器
+      # 会同时触发 1 条 router_unreachable + 9 条 endpoint_failing，
+      # 共 10 条告警说同一件事——真正要处理的那条被淹没了。
+      #
+      # 加上这个条件后：整机 dead ⇒ 只剩 router_unreachable（critical），
+      # 某个端点坏但整机还活着 ⇒ 端点级告警照常触发（那才是它的价值）。
       - alert: MiwifiEndpointFailing
-        expr: increase(miwifi_exporter_endpoint_errors_total[10m]) >= 3
+        expr: increase(miwifi_exporter_endpoint_errors_total[10m]) >= 3 and on(host) (miwifi_exporter_router_up == 1)
         labels:
           severity: warning
         annotations:
@@ -97,8 +105,9 @@ groups:
       # ── 导出的是陈旧值 ─────────────────────────────────────────────
       # 端点失败但有上次成功值可沿用时，指标照常导出、值却是旧的。
       # 不告警的话，图上看不出「这个数字已经多久没更新」。
+      # 同样只在整机还活着时才有意义（理由同 MiwifiEndpointFailing）。
       - alert: MiwifiEndpointServingStaleValue
-        expr: miwifi_exporter_endpoint_stale == 1
+        expr: miwifi_exporter_endpoint_stale == 1 and on(host) (miwifi_exporter_router_up == 1)
         for: 15m
         labels:
           severity: warning
@@ -125,11 +134,12 @@ groups:
       # 说「旧了多久」。两者的处置不同：刚失败一次的旧值不值钱，
       # 陈旧一小时的旧值说明那个端点已经彻底坏了（或路由器早就 down 了）。
       #
+      # 同样只在整机还活着时才有意义（理由同 MiwifiEndpointFailing）。
       # 为什么不用 last_success_age_seconds 单独告警：它与 router_up==0
       # 高度重合（整机采不到数据时两者同时成立），会造出重复告警。
       # 逐端点的年龄才是新增信息——它能区分「整机 down」与「单个端点坏了」。
       - alert: MiwifiEndpointDataStale
-        expr: miwifi_exporter_endpoint_stale_age_seconds > 3600
+        expr: miwifi_exporter_endpoint_stale_age_seconds > 3600 and on(host) (miwifi_exporter_router_up == 1)
         for: 5m
         labels:
           severity: warning

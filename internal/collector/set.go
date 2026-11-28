@@ -33,8 +33,15 @@ type RouterSpec struct {
 	Password string
 
 	// 以下都是按台覆盖。
-	Profile          string
-	Timeout          time.Duration
+	Profile string
+	// Timeout 是**单个 HTTP 请求**的超时（默认 ROUTER_TIMEOUT）。
+	Timeout time.Duration
+	// ScrapeTimeout 是**一次采集的总预算**（默认 SCRAPE_TIMEOUT）。
+	//
+	// 两者不是一回事：Timeout 管单次请求，ScrapeTimeout 管整轮。
+	// 端点级超时（ENDPOINT_TIMEOUTS）可以超过 Timeout，但整轮仍受
+	// ScrapeTimeout 封顶——否则一轮采集可能跑几分钟，Prometheus 早就放弃了。
+	ScrapeTimeout    time.Duration
 	Mode             string
 	Interval         time.Duration
 	ExcludeEndpoints []string
@@ -180,8 +187,21 @@ func newInstance(spec RouterSpec, opts SetOptions, idx int, d *descs) (*Instance
 		}
 		source, poller = p, p
 	} else {
+		// pull 模式的整轮采集预算用 ScrapeTimeout（默认 15s），
+		// 而不是单请求的 Timeout（默认 5s）。
+		//
+		// 过去错用了 Timeout：README 写着「SCRAPE_TIMEOUT = pull 模式单次采集上限」，
+		// 排障表还写着「抓取超时 → 调大 SCRAPE_TIMEOUT」，而代码压根没用这个配置项——
+		// 用户照着调大它一点用都没有。
+		//
+		// 更实际的后果是：ENDPOINT_TIMEOUTS=wifi_list=20s 这类**显式放宽**
+		// 在 pull 模式下永远无效——整轮的 ctx 只有 5s，端点再宽也超不出去。
+		scrapeBudget := spec.ScrapeTimeout
+		if scrapeBudget <= 0 {
+			scrapeBudget = spec.Timeout
+		}
 		source = NewPullSource(PullSourceOptions{
-			Client: client, Timeout: spec.Timeout,
+			Client: client, Timeout: scrapeBudget,
 			Logger: logx.Delegating("collector:" + spec.Host),
 		})
 	}
