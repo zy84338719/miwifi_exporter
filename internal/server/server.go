@@ -105,8 +105,26 @@ func New(opts Options) (*server.Hertz, error) {
 	// RateLimit 三处同源），上游新增标准路径时不必再手工同步一遍。
 	//
 	// /routers 必须豁免：它返回裸 JSON 数组，被包壳后 curl | jq 就不好用。
+	//
+	// 但**不再用 mw.DefaultMiddleware**：它内部的 hmw 走 hertz-contrib/requestid，
+	// 那个包每个请求都写一个包级变量 ⇒ 并发请求即数据竞争
+	//（2026-11-28 CI 的 -race 报出，详见 traceid.go 的说明）。
+	// 于是这里自己拼栈：trace_id 用我们自己的实现（traceid.go），
+	// 其余三件（Recovery / Response / AccessLog）直接用上游的，
+	// 语义与 mw.DefaultMiddleware 等价（我们没开 Prometheus 中间件与
+	// AccessLog 附加选项，也没关响应包壳）。
+	//
+	// ⚠ **栈里必须有 Recovery**：Hertz 引擎级 recover 仅在 PanicHandler 非 nil 时
+	// 挂 defer（server.New 不设默认值），netpoll 连接层同样不 recover——
+	// 没有 Recovery 的 handler panic 会直接断连甚至带崩进程。
 	skipPaths := mergePaths(mw.InfraPaths(), []string{cfg.MetricsPath, "/routers", "/"})
-	for _, m := range mw.DefaultMiddleware(mw.StackConfig{SkipPaths: skipPaths}) {
+	stack := []app.HandlerFunc{
+		traceIDMiddleware(),
+		mw.RecoveryMiddleware(),
+		mw.ResponseMiddleware(mw.WithSkipPaths(skipPaths...)),
+		mw.AccessLogMiddleware(mw.WithAccessLogSkipPaths(skipPaths...)),
+	}
+	for _, m := range stack {
 		h.Use(m)
 	}
 

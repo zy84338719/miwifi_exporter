@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+## 1.21.5
+
+### 修复：数据竞争（hertz-contrib/requestid 的包级变量）
+
+CI 的 `test (race)` 步骤在 1.21.4 报出 DATA RACE：
+
+```
+WARNING: DATA RACE
+Write at 0x... by goroutine 35:
+  github.com/hertz-contrib/requestid.New.func2()
+      requestid@v1.1.0/requestid.go:54
+```
+
+那个包在**每个请求**里写一个**包级变量** `headerXRequestID`：
+
+```go
+headerXRequestID = string(cfg.headerKey)   // ← 每个请求都写
+c.Header(headerXRequestID, rid)            // ← 同一 goroutine 内读
+```
+
+并发请求之间因此构成数据竞争。它由 `oekit/middleware/hmw` 引入，
+而 `mw.DefaultMiddleware` 与 `mw.MinimalMiddleware` 都含 hmw ⇒ **绕不开**。
+上游 v1.1.0 已是最新且无修复版。
+
+这个竞争**时序依赖**：串行请求复现不了（本地 -count=5 跑不出来），
+只有 CI 的负载下才偶发 ⇒ 它会**随机地**把 CI 弄红，
+而「重跑一次就绿了」很容易被误当成偶发问题。
+
+改法：自己实现 trace_id 中间件（`internal/server/traceid.go`），
+中间件栈不再用 `mw.DefaultMiddleware`，改为显式组合：
+
+```go
+stack := []app.HandlerFunc{
+	traceIDMiddleware(),                                  // 自己实现
+	mw.RecoveryMiddleware(),                              // 上游
+	mw.ResponseMiddleware(mw.WithSkipPaths(skipPaths...)), // 上游
+	mw.AccessLogMiddleware(mw.WithAccessLogSkipPaths(skipPaths...)), // 上游
+}
+```
+
+行为与 hmw 等价（读客户端 trace_id 头 → 白名单校验 → 生成/透传 →
+写响应头 → 注入 Hertz RequestContext 与标准 context），但不碰任何包级变量。
+ID 生成仍走 `traceid.NewID`（上游单一真相源）。
+
+⚠ 栈里**必须保留 Recovery**：Hertz 引擎级 recover 仅在 PanicHandler 非 nil 时
+挂 defer（`server.New` 不设默认值），netpoll 连接层同样不 recover——
+没有 Recovery 的 handler panic 会直接断连甚至带崩进程。
+
+测试：新增 `TestConcurrentRequestsAreRaceFree`（16 个并发请求）——
+旧栈下**确定性**报出 DATA RACE，修复后通过；
+另加 `TestTraceIDHeaderIsPresent` 兜底「换实现后 trace_id 不能悄悄消失」。
+
 ## 1.21.4
 
 ### 修复：SCRAPE_TIMEOUT 解析了却从未使用（pull 模式的采集预算）
