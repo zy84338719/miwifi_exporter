@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+## 1.21.9
+
+### 修复：测试端口分配没有唯一性保证，CI 偶发红
+
+CI 在 2026-11-28 的 1.21.7 main 上红过一次（tag 上是绿的，同一份代码），
+失败信息:
+
+```
+panic: create netpoll listener fail: listen tcp :39749: bind: address already in use
+FAIL  github.com/helloworlde/miwifi-exporter/internal/server
+```
+
+根因: 测试的端口分配器是「listen 127.0.0.1:0 → 记下端口 → 立刻 Close」，
+**没有任何唯一性保证**。端口还给内核之后，下一次分配完全可能拿到同一个号，
+于是两个 Hertz server 抢同一个端口，第二个 bind 直接 panic。Hertz 绑的是
+`:%d`（全网卡），所以只要有人的 listener 还占着那个号就会炸。
+
+顺带发现另外两个隐患:
+
+- 分配的端口落在内核的**临时端口区间**（Linux 32768+），而出站 connect() 的本地
+  端口也从同一个区间取 —— 刚释放的端口很容易被本进程自己的出站连接占掉;
+- 验活时绑的是 `127.0.0.1`，而 Hertz 绑的是 `:port`（全网卡），两者冲突语义
+  不同，验活根本验不出 Hertz 真正会遇到的冲突。
+
+修法（`internal/server/testport_test.go`）:
+
+1. 从**非临时端口区间** 20000~29099 挑（避开内核 32768+ 临时区间，也避开 k8s
+   的 NodePort 区间 30000-32767），内核不会把这些端口自动分给出站连接;
+2. 整个测试二进制内**不重复发放**（`usedPort`）—— 唯一性从「靠内核运气」变成
+   结构保证;
+3. 发放前用**和 Hertz 完全相同的方式**（`:port`，全网卡）实绑一次验活。
+
+新增 `TestAllocPortContract` 锁住这三条约定: 200 个端口互不相同、全部落在
+预留区间内、拿到就能绑。
+
+说明: macOS 上没能确定性复现这个 CI 偶发（BSD 的 SO_REUSEADDR 语义更宽松，
+同一个端口能绑两次）。所以修的是**结构性成因**（没有唯一性保证），而不是
+某个具体的触发时序。
+
 ## 1.21.8
 
 ### 修复：PromQL 校验脚本在 macOS 上被系统代理劫持，报 404

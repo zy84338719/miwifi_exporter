@@ -3,7 +3,6 @@ package server_test
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -85,20 +84,6 @@ func newTestServerWith(t *testing.T, cfg *appcfg.Config, readyCheck func(context
 	return base
 }
 
-// freePort 向内核要一个当前空闲端口。
-//
-// 比从 Hertz 的 Options 里反查端口更省事：测试并不需要 Hertz 的内部布局，
-// 多依赖一个 GetOptions 的具体签名只会让升级 Hertz 时无谓地改测试。
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("申请空闲端口失败: %v", err)
-	}
-	defer func() { _ = ln.Close() }()
-	return ln.Addr().(*net.TCPAddr).Port
-}
-
 func waitReady(t *testing.T, url string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -118,7 +103,7 @@ func waitReady(t *testing.T, url string) {
 func defaultConfig(t *testing.T) *appcfg.Config {
 	t.Helper()
 	return &appcfg.Config{
-		Port:            freePort(t),
+		Port:            allocPort(t),
 		MetricsPath:     "/metrics",
 		Namespace:       "miwifi",
 		RouterHost:      "testhost",

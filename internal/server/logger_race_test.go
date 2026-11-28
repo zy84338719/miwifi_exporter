@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"context"
-	"net"
 	"sync"
 	"testing"
 	"time"
@@ -38,7 +37,7 @@ import (
 // 修法：全局变更移到进程启动（main.go 的 run()），构造函数不再碰它。
 func TestServerCreationDoesNotMutateGlobalLogger(t *testing.T) {
 	const servers = 8
-	ports := freePorts(t, servers)
+	ports := allocPorts(t, servers)
 
 	var wg sync.WaitGroup
 	wg.Add(servers)
@@ -86,29 +85,6 @@ func TestServerCreationDoesNotMutateGlobalLogger(t *testing.T) {
 		}(ports[i])
 	}
 	wg.Wait()
-}
-
-// freePorts 取 n 个互不相同的空闲端口。
-//
-// 关键是**先全部占住再一起释放**：边取边放会拿到重复端口（同一端口被两个
-// server 同时绑定 → "address already in use" 的 panic），把并发用例变成
-// 端口冲突的假失败。
-func freePorts(t *testing.T, n int) []int {
-	t.Helper()
-	listeners := make([]net.Listener, 0, n)
-	ports := make([]int, 0, n)
-	for i := 0; i < n; i++ {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("分配端口失败: %v", err)
-		}
-		listeners = append(listeners, l)
-		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
-	}
-	for _, l := range listeners {
-		_ = l.Close()
-	}
-	return ports
 }
 
 // cfgForPort 造一个只关心端口的最小配置。
