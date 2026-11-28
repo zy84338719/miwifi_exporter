@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+## 1.21.7
+
+### 修复：三个面板在「当前为 0」时显示 No data 而不是 0
+
+新加的两个面板（熔断相关的）默认状态下是**空**的：
+
+- `count(miwifi_exporter_breaker_state > 0)`——没有熔断时 count 返回**空集**而不是 0；
+- `increase(miwifi_exporter_breaker_transitions_total[15m])`——计数器在第一次迁移前
+  没有序列，increase 返回空集；
+- `miwifi_exporter_endpoint_stale_age_seconds > 0`——当前没有陈旧端点时返回空集。
+
+Grafana 拿到空集会显示 **No data**，而这几个面板想表达的是「**0**」。
+修法是 PromQL 末尾补 `or vector(0)`（把空集补成单值 0）。
+
+### 新增：dashboard 面板「出数」校验脚本
+
+`deploy/validate-dashboards.py` 把每条面板 PromQL 在**真实 Prometheus** 上跑一遍，
+区分三类问题：
+
+- **ERROR**：查询本身报错（语法/类型）；
+- **MISSING**：引用的指标压根不存在（真 bug）；
+- **EMPTY**：指标在但当前无数据——若是「当前为 0」的面板，就是缺 `or vector(0)`。
+
+与离线版的分工：`deploy/validate-promql.py` 校验指标名/label 名**拼对没有**（CI 用，
+没有 Prometheus 也能跑）；本脚本校验查询**跑得通且出数**。
+
+用法：
+
+```bash
+python3 deploy/validate-dashboards.py --prom http://127.0.0.1:9090
+```
+
+实测（studio-prod 集群）：两个 dashboard 共 **90 条查询全部有数据**
+（home-network 的 32 条在 site=home 与 site=studio 下分别验过）。
+
 ## 1.21.6
 
 ### 修复：数据竞争二——构造函数改全局 logger（hlog.SetLogger）

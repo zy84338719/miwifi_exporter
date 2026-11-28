@@ -959,7 +959,7 @@
       },
       "targets": [
         {
-          "expr": "count(miwifi_exporter_breaker_state > 0)",
+          "expr": "count(miwifi_exporter_breaker_state > 0) or vector(0)",
           "legendFormat": "熔断中",
           "refId": "A"
         }
@@ -1001,7 +1001,7 @@
         "textMode": "auto",
         "orientation": "auto"
       },
-      "description": "熔断器处于 open 或 half-open 的路由器台数。熔断打开说明连续失败已到阈值，后续请求被本地直接拒绝。"
+      "description": "熔断器处于 open 或 half-open 的路由器台数。熔断打开说明连续失败已到阈值，后续请求被本地直接拒绝。末尾的 or vector(0) 是必需的：count(x > 0) 在没有匹配项时返回**空集**而不是 0，没有它这个面板会显示 No data 而不是「0 台熔断」。"
     },
     {
       "type": "timeseries",
@@ -1024,7 +1024,7 @@
           "refId": "A"
         },
         {
-          "expr": "increase(miwifi_exporter_breaker_transitions_total[15m])",
+          "expr": "increase(miwifi_exporter_breaker_transitions_total[15m]) or vector(0)",
           "legendFormat": "{{host}} 跳闸次数/15m",
           "refId": "B"
         }
@@ -1057,7 +1057,7 @@
           "sort": "desc"
         }
       },
-      "description": "状态：0=closed 正常放行，1=open 熔断中，2=half-open 半开探测。跳闸次数是状态迁移的速率。"
+      "description": "状态：0=closed 正常放行，1=open 熔断中，2=half-open 半开探测。跳闸次数是状态迁移的速率（末尾的 or vector(0) 同理：计数器在第一次迁移前没有序列，没有它面板会是空的而不是 0）。"
     },
     {
       "type": "stat",
@@ -1139,7 +1139,7 @@
       },
       "targets": [
         {
-          "expr": "miwifi_exporter_endpoint_stale_age_seconds > 0",
+          "expr": "miwifi_exporter_endpoint_stale_age_seconds > 0 or vector(0)",
           "legendFormat": "{{host}} {{endpoint}}",
           "refId": "A"
         }
@@ -1172,7 +1172,7 @@
           "sort": "desc"
         }
       },
-      "description": "正在沿用陈旧值的端点，其值已经有多旧（秒）。与 endpoint_stale 互补：那个说「是不是旧值」，这个说「旧了多久」。"
+      "description": "正在沿用陈旧值的端点，其值已经有多旧（秒）。与 endpoint_stale 互补：那个说「是不是旧值」，这个说「旧了多久」。末尾的 or vector(0) 保证「当前没有陈旧端点」时显示 0 而不是空。"
     }
   ],
   "refresh": "30s",
