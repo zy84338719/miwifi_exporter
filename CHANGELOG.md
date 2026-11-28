@@ -2,6 +2,59 @@
 
 ## Unreleased
 
+## 1.21.0
+
+### 新增：数据新鲜度可观测——「值有多旧」与「最后一次成功采集」
+
+以前「这台路由器的数据陈旧了」只能靠推断：
+
+- `miwifi_exporter_endpoint_stale{endpoint}` 只说「这个值是旧的」；
+- `miwifi_exporter_snapshot_age_seconds` 量的是**快照对象**的年龄——
+  poll 模式下每轮都新建快照，它永远显示「几秒前更新」。
+
+真机实测（2026-11-27）：影棚的路由器 httpd 卡死**12 小时**，
+而 `snapshot_age_seconds` 始终 < 30s——图上看过去数据新鲜得很，
+实际上 12 小时没更新过。这就是「看起来新鲜、实际陈旧」的典型误读。
+
+新增两条指标：
+
+| 指标 | 用途 |
+|---|---|
+| `miwifi_exporter_endpoint_stale_age_seconds{host,endpoint}` | 当前导出的该端点的值有多旧（秒）。刚采到为 0，沿用陈旧值时是上次成功取数距今的时间 |
+| `miwifi_exporter_last_success_age_seconds{host}` | 该路由器最后一次成功采集距今多久（秒）。0 = 从未成功采集过 |
+
+两者与旧指标互补：`endpoint_stale` 回答「是不是旧值」，
+`endpoint_stale_age_seconds` 回答「旧了多久」；
+`last_success_age_seconds` 回答「这台路由器最后一次正常是什么时候」。
+
+`/routers` 端点同步补上 `breakerState`、`lastSuccessAgeSeconds`、
+`staleEndpoints` 三个字段——排障时一条 curl 就能拿到，
+不用 ssh 去翻容器日志。
+
+### 新增：PromQL 静态校验脚本（并接进 CI）
+
+`deploy/validate-promql.py` 把「对着真实 /metrics 逐条比对指标名与 label 名」
+固化成可重复执行的一步：
+
+```bash
+# 在线校验（需要能直连采集机）
+python3 deploy/validate-promql.py --fetch 10.10.30.71:9001 --fetch 10.10.10.31:9101
+
+# 离线校验（CI 用，靠仓库里的黄金文件）
+python3 deploy/validate-promql.py --schema
+```
+
+黄金文件 `deploy/testdata/metrics-schema.txt` 是实采的指标 schema，
+让 CI 在没有采集机的情况下也能拦住这类静默错误。
+
+### 告警规则新增：MiwifiEndpointDataStale
+
+`miwifi_exporter_endpoint_stale_age_seconds > 3600` 持续 5m。
+
+刻意**不用** `last_success_age_seconds` 单独告警：它与 `router_up == 0`
+高度重合（整机采不到数据时两者同时成立），会造出重复告警；
+逐端点的年龄才是新增信息——它能区分「整机 down」与「单个端点坏了」。
+
 ### Changed
 
 - **「出口物理链路健康」面板改用接口级指标**：改为
@@ -11,6 +64,12 @@
   （真机 .71 的 lan1 绑 eth0,eth3,eth4，eth0 未插线但 lan1 正常工作）。
   改用 exporter 直接算好的接口级指标后，PromQL 里不再有聚合修饰符，
   也不会因为写错聚合方式而误报。
+
+  > ⚠ **前提：ikuai_exporter 必须升到 v1.3.1+**。该指标是 v1.3.1 才新增的，
+  > v1.3.0 上没有——面板会静默空白（没有任何报错）。
+  > 2026-11-28 已把 `.31` 与 `.71` 两台的 ikuai_exporter 升到 v1.3.1；
+  > `.71` 的 compose 早已写成 1.3.1 但容器一直跑着 1.3.0（配置改了没应用），
+  > 这次一并纠正。
 
 ### Added
 
