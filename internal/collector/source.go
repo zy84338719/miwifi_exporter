@@ -137,14 +137,41 @@ func (p *PollSource) StaleAges() map[string]float64 {
 	return staleAgesOf(p.current.Load())
 }
 
-// Collect 实现 Source：只读快照，绝不发起网络请求。
-func (p *PollSource) Collect(context.Context) *router.Snapshot {
+// startupScrapeBudget 是 poll 模式「首轮还没跑完时」的兜底采集预算。
+//
+// 为什么要有预算：兜底采集的本质是「别让 /metrics 空着」，不是「无视超时」。
+// 真机实测（影棚 RP04 的 httpd 卡死）：没有预算时，一次 scrape 会一直挂着
+// 直到采集自己放弃（45s+），而 Prometheus 的 scrape_timeout 只有 10s——
+// 超时即判定 target down ⇒ up{job="miwifi-exporter"} 变成 0 ⇒
+// MiwifiExporterDown 这条「采集机挂了」的告警**误报**。
+//
+// 3s 的取法：够一台健康路由器在局域网内完成登录 + 几个端点；
+// 又远小于 scrape_timeout（默认 10s），留足余量。
+// 真到采集不完时返回的是**部分快照**，照样比空着强。
+const startupScrapeBudget = 3 * time.Second
+
+// Collect 实现 Source：优先只读快照；首轮未完成时才同步采一次（有预算）。
+func (p *PollSource) Collect(ctx context.Context) *router.Snapshot {
 	if snap := p.current.Load(); snap != nil {
 		return snap
 	}
-	// 首轮还没跑完时 scrape：立刻同步采一次，避免 /readyz 之前的窗口里
+	// 首轮还没跑完时 scrape：同步采一次，避免 /readyz 之前的窗口里
 	// /metrics 完全是空的。这条路径只会在启动初期命中。
-	return p.client.FetchAll(context.Background())
+	//
+	// **必须把 ctx 传下去并给预算**（过去写的是 context.Background()）：
+	// ctx 带着客户端断开信号，预算保证这次 scrape 不会拖垮 Prometheus。
+	budget := startupScrapeBudget
+	if dl, ok := ctx.Deadline(); ok {
+		if remain := time.Until(dl); remain < budget {
+			budget = remain
+		}
+	}
+	if budget <= 0 {
+		return emptySnapshot()
+	}
+	cctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	return p.client.FetchAll(cctx)
 }
 
 // Ready 报告是否已经完成过至少一轮采集。
