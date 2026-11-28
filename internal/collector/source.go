@@ -137,41 +137,28 @@ func (p *PollSource) StaleAges() map[string]float64 {
 	return staleAgesOf(p.current.Load())
 }
 
-// startupScrapeBudget 是 poll 模式「首轮还没跑完时」的兜底采集预算。
+// Collect 实现 Source：**只读内存快照，绝不发网络请求**。
 //
-// 为什么要有预算：兜底采集的本质是「别让 /metrics 空着」，不是「无视超时」。
-// 真机实测（影棚 RP04 的 httpd 卡死）：没有预算时，一次 scrape 会一直挂着
-// 直到采集自己放弃（45s+），而 Prometheus 的 scrape_timeout 只有 10s——
-// 超时即判定 target down ⇒ up{job="miwifi-exporter"} 变成 0 ⇒
-// MiwifiExporterDown 这条「采集机挂了」的告警**误报**。
+// 这是 poll 模式的契约：后台 goroutine 负责采集，scrape 只读缓存。
 //
-// 3s 的取法：够一台健康路由器在局域网内完成登录 + 几个端点；
-// 又远小于 scrape_timeout（默认 10s），留足余量。
-// 真到采集不完时返回的是**部分快照**，照样比空着强。
-const startupScrapeBudget = 3 * time.Second
-
-// Collect 实现 Source：优先只读快照；首轮未完成时才同步采一次（有预算）。
-func (p *PollSource) Collect(ctx context.Context) *router.Snapshot {
-	if snap := p.current.Load(); snap != nil {
-		return snap
-	}
-	// 首轮还没跑完时 scrape：同步采一次，避免 /readyz 之前的窗口里
-	// /metrics 完全是空的。这条路径只会在启动初期命中。
-	//
-	// **必须把 ctx 传下去并给预算**（过去写的是 context.Background()）：
-	// ctx 带着客户端断开信号，预算保证这次 scrape 不会拖垮 Prometheus。
-	budget := startupScrapeBudget
-	if dl, ok := ctx.Deadline(); ok {
-		if remain := time.Until(dl); remain < budget {
-			budget = remain
-		}
-	}
-	if budget <= 0 {
-		return emptySnapshot()
-	}
-	cctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	return p.client.FetchAll(cctx)
+// 过去这里有个「首轮还没跑完就同步采一次」的兜底，想让启动窗口里的
+// /metrics 不空着。它带来两个真实故障（影棚 RP04 的 httpd 卡死场景）：
+//
+//  1. **scrape 被拖到超时**：兜底采集排在后台轮询后面抢登录锁
+//     （loginMu 不可被 ctx 取消），要等它把十个端点的登录尝试串行做完
+//     （实测 45s+），而 Prometheus 的 scrape_timeout 只有 10s。
+//     超时即判定 target down ⇒ up{job="miwifi-exporter"} 变 0 ⇒
+//     **MiwifiExporterDown 这条「采集机挂了」的告警误报**。
+//  2. **每来一次 scrape 多挂一份**：抓取被 Prometheus 反复触发。
+//
+// 兜底采集解决的是「空着」，代价却是「超时」——而超时在 Prometheus 那边
+// 等于「target down」，比空着严重得多。
+//
+// 现在直接返回 nil：**「还没采到」就如实说还没采到**。
+// 这个状态由 /readyz 表达（503），由 router_up=0 表达（没采到数据），
+// 都不需要靠 scrape 路径去够网络。
+func (p *PollSource) Collect(context.Context) *router.Snapshot {
+	return p.current.Load()
 }
 
 // Ready 报告是否已经完成过至少一轮采集。

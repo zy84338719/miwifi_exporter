@@ -375,7 +375,19 @@ func (m *selfMetrics) Observe(mode string, elapsed time.Duration, snap *router.S
 	h := m.host
 	m.scrapeDuration.WithLabelValues(h, mode).Set(elapsed.Seconds())
 
-	if snap == nil || len(snap.Endpoint) == 0 {
+	// snap == nil 是 poll 模式首轮还没采完：「还没采到」，不是「采集失败」。
+	//
+	// 两者必须分开：把「还没采到」记成 failure，会让
+	// MiwifiCollectRepeatedFailure（整轮采集失败）在**每次 exporter 重启**的
+	// 启动窗口里误报——那台路由器可能完全健康，只是后台采集还没跑完。
+	//
+	// 「还没采到」由两件事表达：/readyz 返 503（K8s 不会把流量给它），
+	// 以及 router_up=0（没采到数据）。都不需要靠 scrape 路径去够网络。
+	if snap == nil {
+		m.routerUp.WithLabelValues(h).Set(0)
+		return
+	}
+	if len(snap.Endpoint) == 0 {
 		m.scrapeTotal.WithLabelValues(h, mode, "failure").Inc()
 		m.routerUp.WithLabelValues(h).Set(0)
 		return

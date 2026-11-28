@@ -10,17 +10,22 @@ import (
 	"github.com/helloworlde/miwifi-exporter/internal/testutil"
 )
 
-// TestPollSourceRespectsContext 验证 poll 模式的首轮兜底采集**有预算**。
+// TestPollSourceNeverTouchesNetwork 验证 poll 模式的 scrape 路径**不发网络请求**。
 //
-// 背景（真机实测）：影棚那台 RP04 的 httpd 卡死后，poll 模式的首轮兜底
-// 采集用的是 context.Background()，完全不受 scrape deadline 约束——
-// /metrics 一直挂到采集自己放弃（45s+），而 Prometheus 的 scrape_timeout
-// 只有 10s。超时即判定 target down ⇒ up 变成 0 ⇒ MiwifiExporterDown
-// 这条「采集机挂了」的告警**误报**。
+// 这是 poll 模式的契约：后台 goroutine 负责采集，scrape 只读缓存。
 //
-// 兜底采集的用意是「启动初期别让 /metrics 空着」，不是无视超时。
-func TestPollSourceRespectsContext(t *testing.T) {
+// 过去这里有个「首轮还没跑完就同步采一次」的兜底，想让启动窗口里的
+// /metrics 不空着。代价是（影棚 RP04 的 httpd 卡死场景）：
+//
+//   - 兜底采集排在后台轮询后面抢登录锁（loginMu 不可被 ctx 取消），
+//     要等它把十个端点的登录尝试串行做完（实测 45s+）；
+//   - 而 Prometheus 的 scrape_timeout 只有 10s ⇒ 超时即判定 target down
+//     ⇒ up{job="miwifi-exporter"} 变 0 ⇒ MiwifiExporterDown 误报。
+//
+// 「空着」只是面板少几个点，「超时」却等于「采集机挂了」。
+func TestPollSourceNeverTouchesNetwork(t *testing.T) {
 	// 假路由器每个响应延迟 30s —— 模拟 httpd 卡死（接连接但不回话）。
+	// 只要 Collect 碰了网络，这个测试就会拖到 30s 以上。
 	fake := testutil.NewFakeRouterWithDelay(t, 30*time.Second)
 	c, err := router.New(router.Options{
 		BaseURL: fake.URL(), Password: "pw", Timeout: 30 * time.Second,
@@ -37,25 +42,15 @@ func TestPollSourceRespectsContext(t *testing.T) {
 		t.Fatalf("构造 PollSource 失败: %v", err)
 	}
 
-	// 无 deadline 的 ctx：此时应该由兜底采集自己的预算兜住。
+	// 后台采集还没跑过 ⇒ 没有快照。此时 Collect 必须**立即**返回 nil。
 	start := time.Now()
-	_ = src.Collect(context.Background())
+	snap := src.Collect(context.Background())
 	elapsed := time.Since(start)
 
-	if elapsed > 10*time.Second {
-		t.Errorf("兜底采集耗时 %v，远超 3s 预算（采集器假装路由器每响应延迟 30s）", elapsed)
+	if elapsed > time.Second {
+		t.Errorf("Collect 耗时 %v —— poll 模式的 scrape 路径碰了网络", elapsed)
 	}
-	if elapsed < time.Second {
-		t.Errorf("兜底采集耗时 %v，短得可疑——预算逻辑可能没生效", elapsed)
-	}
-
-	// ctx 自带 deadline 时，预算应取两者中更小的那个。
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	start = time.Now()
-	_ = src.Collect(ctx)
-	elapsed = time.Since(start)
-	if elapsed > 3*time.Second {
-		t.Errorf("带 deadline 的兜底采集耗时 %v，期望 ≤3s", elapsed)
+	if snap != nil {
+		t.Errorf("首轮未完成时 Collect 应返回 nil（还没采到），实际返回了快照")
 	}
 }

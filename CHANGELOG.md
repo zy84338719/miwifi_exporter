@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+## 1.21.2
+
+### 修复（补 1.21.1）：poll 模式首轮兜底采集不该碰网络
+
+1.21.1 给兜底采集加了 3s 预算，**但那个修复不完整**——
+真机复测（影棚那台 RP04 的 httpd 仍然卡死）显示 `/metrics` 依然挂满 30s。
+
+根因不在 HTTP 请求，而在**登录锁的排队**：
+
+- 兜底采集要拿 `loginMu` 才能发请求，而 `loginMu` 是普通 `sync.Mutex`，
+  **不可被 ctx 取消**；
+- 后台轮询正占着这把锁，它要把九个端点的登录尝试**串行**做完
+  （实测 45s+）；
+- 于是兜底采集在锁上排队——ctx 的 deadline 与预算对它**完全无效**。
+
+于是改回**模式契约本身**：poll 模式的 scrape 路径**完全不发网络请求**。
+`PollSource.Collect` 在没有缓存快照时直接返回 nil。
+
+取舍要说清楚：兜底采集解决的是「面板空着」，代价却是「scrape 超时」——
+而超时在 Prometheus 那边等于 **target down**，`MiwifiExporterDown`
+（「采集机挂了」）会误报。**空着只是少几个点，超时是告警。**
+
+「还没采到」这个状态改由两件事表达，都不需要 scrape 路径去够网络：
+
+- `/readyz` 返 503（K8s 不会把流量给它）；
+- `miwifi_exporter_router_up{host}` = 0（没采到数据）。
+
+另修一处语义：`scrape_total{result="failure"}` 过去把「还没采到」也算成
+「整轮采集失败」⇒ **每次 exporter 重启的启动窗口都会误报**
+`MiwifiCollectRepeatedFailure`。现在「还没采到」（快照为 nil）不计入失败，
+只有「采了但一个端点都没成功」才算 failure。
+
+实测（同一台卡死的 RP04）：`/metrics` 从 **30s 超时** 变成 **1.7ms**，
+且 `scrape_total{result="failure"}` 保持 0。
+
+测试：假路由器每响应延迟 30s（模拟 httpd 卡死），断言 Collect **不发网络请求**
+（耗时 < 1s、返回 nil）；反向验证（改回同步采集）该测试会红。
+
 ## 1.21.1
 
 ### 修复：poll 模式的首轮兜底采集无视超时，会拖垮 scrape
