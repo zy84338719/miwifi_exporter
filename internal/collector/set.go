@@ -422,6 +422,25 @@ type RouterStatus struct {
 	// 但排查时更想知道「差在哪、为什么差」——是固件本来就没有，
 	// 还是这台坏了。两者的处置完全相反。
 	SchemaDiff []string `json:"schemaDiff,omitempty"`
+	// BreakerState 是熔断器当前状态：closed / open / half-open。
+	//
+	// 为什么值得单独列出：「endpointErrors 里写着 circuit breaker is open」
+	// 只是一句错误文本，读者未必知道那是**熔断**而不是普通失败——
+	// 而两者的处置完全不同（熔断意味着重试无意义，路由器真的 down 了）。
+	BreakerState string `json:"breakerState"`
+	// LastSuccessAgeSeconds 是「最后一次成功采集距今多久」。
+	//
+	// 0 表示从未成功采集过。
+	//
+	// 为什么必须有它：metrics 里的 snapshot_age_seconds 量的是**快照对象**
+	// 的年龄，poll 模式下每轮都新建快照，它永远显示「几秒前更新」——
+	// 真实案例（路由器 httpd 卡死 12 小时）里它始终 < 30s，
+	// 而数据早就 12 小时没更新了。这个字段答的是「数据到底有多旧」。
+	LastSuccessAgeSeconds float64 `json:"lastSuccessAgeSeconds"`
+	// StaleEndpoints 是「端点名 → 导出的值有多旧（秒）」，只含正在沿用
+	// 陈旧值的端点。与 endpoint_stale 指标互补：那个说「是不是旧值」，
+	// 这个说「旧了多久」。
+	StaleEndpoints map[string]float64 `json:"staleEndpoints,omitempty"`
 }
 
 // SchemaDivergence 返回各台之间的全部端点集合差异说明（不分成因）。
@@ -675,17 +694,20 @@ func (s *Set) Status() []RouterStatus {
 	out := make([]RouterStatus, 0, len(s.instances))
 	for _, inst := range s.instances {
 		st := RouterStatus{
-			Host:           inst.Spec.Host,
-			IP:             inst.Spec.IP,
-			Profile:        inst.Client.Profile().Name(),
-			Mode:           inst.Source.Mode(),
-			Ready:          true,
-			Endpoints:      inst.Client.Profile().EnabledEndpoints(),
-			Disabled:       inst.Client.Profile().DisabledEndpoints(),
-			Timeouts:       inst.Client.Profile().TotalTimeouts(),
-			EndpointErrors: inst.Client.LastErrors(),
-			SchemaAligned:  s.schemaAligned(inst.Spec.Host),
-			SchemaDiff:     s.schemaDiffFor(inst.Spec.Host),
+			Host:                  inst.Spec.Host,
+			IP:                    inst.Spec.IP,
+			Profile:               inst.Client.Profile().Name(),
+			Mode:                  inst.Source.Mode(),
+			Ready:                 true,
+			Endpoints:             inst.Client.Profile().EnabledEndpoints(),
+			Disabled:              inst.Client.Profile().DisabledEndpoints(),
+			Timeouts:              inst.Client.Profile().TotalTimeouts(),
+			EndpointErrors:        inst.Client.LastErrors(),
+			SchemaAligned:         s.schemaAligned(inst.Spec.Host),
+			SchemaDiff:            s.schemaDiffFor(inst.Spec.Host),
+			BreakerState:          inst.Client.BreakerState(),
+			LastSuccessAgeSeconds: inst.Client.LastSuccessAge().Seconds(),
+			StaleEndpoints:        inst.Source.StaleAges(),
 		}
 		if inst.poller != nil {
 			st.Ready = inst.poller.Ready()

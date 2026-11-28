@@ -29,8 +29,10 @@ func newBlockingSource() *blockingSource {
 	}
 }
 
-func (b *blockingSource) Mode() string         { return "pull" }
-func (b *blockingSource) BreakerState() string { return "closed" }
+func (b *blockingSource) Mode() string                  { return "pull" }
+func (b *blockingSource) BreakerState() string          { return "closed" }
+func (b *blockingSource) LastSuccessAge() time.Duration { return 0 }
+func (b *blockingSource) StaleAges() map[string]float64 { return nil }
 
 func (b *blockingSource) Collect(ctx context.Context) *router.Snapshot {
 	close(b.started)

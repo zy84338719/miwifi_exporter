@@ -24,6 +24,16 @@ type EndpointState struct {
 	OK bool
 	// Stale 表示本轮取数失败，指标里暴露的是上一次成功的值。
 	Stale bool
+	// StaleAge 是「当前导出的这个值」有多旧——上次成功取数距今多久。
+	//
+	// 为什么需要它：poll 模式下每轮都会新建一份快照（CollectedAt 是现在），
+	// 值却是沿用来的。于是 miwifi_exporter_snapshot_age_seconds 一直显示
+	// 「几秒前更新」，**看起来很新鲜**，而真实数据可能已经陈旧了十几个小时
+	// （真机实测：路由器 httpd 卡死 12 小时，snapshot_age 始终 < 30s）。
+	// 只有把「值本身有多旧」单独暴露出来，「数据很旧」这件事才看得见。
+	//
+	// 本轮成功时为 0。
+	StaleAge time.Duration
 	// Elapsed 是本轮该端点的耗时。
 	Elapsed time.Duration
 	// Err 是本轮的失败原因，成功时为 nil。
@@ -300,7 +310,7 @@ func (c *Client) FetchAll(ctx context.Context) *Snapshot {
 				// 因此只作为观测信号暴露出来，停问只认确定性信号。
 				c.profile.RecordResult(ep.name, oerr.Is(err, context.DeadlineExceeded))
 
-				st.Stale = c.restoreLastGood(ep.name, snap, ep)
+				st.Stale, st.StaleAge = c.restoreLastGood(ep.name, snap, ep)
 				// 这里刻意不打日志：十个端点各自打一行，路由器一挂就是
 				// 每轮 10 行，30s 轮询下一昼夜两万行。失败信息由本函数
 				// 结尾统一汇总成一行输出。
@@ -308,6 +318,9 @@ func (c *Client) FetchAll(ctx context.Context) *Snapshot {
 				st.OK = true
 				c.profile.RecordSuccess(ep.name)
 				c.saveLastGood(ep.name, snap, ep)
+				// 本机至少有一个端点取到了数据——这是「这台路由器还活着」
+				// 的最直接证据，记下来供 LastSuccessAge 使用。
+				c.lastSuccessAt.Store(time.Now().UnixNano())
 			}
 			results[i] = st
 		})
@@ -550,24 +563,33 @@ func (c *Client) fetchWanInfo(ctx context.Context, s *Snapshot) error {
 	return nil
 }
 
-// saveLastGood 留档本轮成功的字段值。
+// saveLastGood 留档本轮成功的字段值，并记下取到它的时刻。
 func (c *Client) saveLastGood(name string, s *Snapshot, ep endpoint) {
 	c.goodMu.Lock()
 	defer c.goodMu.Unlock()
 	c.lastGood[name] = ep.save(s)
+	c.lastGoodAt[name] = time.Now()
 }
 
-// restoreLastGood 把留档写回字段，报告是否确有留档可用。
-func (c *Client) restoreLastGood(name string, s *Snapshot, ep endpoint) bool {
+// restoreLastGood 把留档写回字段，报告是否确有留档可用，以及该值有多旧。
+func (c *Client) restoreLastGood(name string, s *Snapshot, ep endpoint) (bool, time.Duration) {
 	c.goodMu.Lock()
 	defer c.goodMu.Unlock()
 
 	v, ok := c.lastGood[name]
 	if !ok {
-		return false
+		return false, 0
 	}
 	ep.restore(s, v)
-	return true
+	at, ok := c.lastGoodAt[name]
+	if !ok {
+		return true, 0
+	}
+	age := time.Since(at)
+	if age < 0 {
+		age = 0
+	}
+	return true, age
 }
 
 // ResetLastGood 清空留档，仅供测试使用。
@@ -575,4 +597,5 @@ func (c *Client) ResetLastGood() {
 	c.goodMu.Lock()
 	defer c.goodMu.Unlock()
 	c.lastGood = make(map[string]any)
+	c.lastGoodAt = make(map[string]time.Time)
 }

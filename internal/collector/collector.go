@@ -28,6 +28,16 @@ type Source interface {
 	//
 	// 空串表示该 Source 没有熔断器（如测试替身），此时不产出熔断指标。
 	BreakerState() string
+	// LastSuccessAge 返回最近一次成功采集距今多久；0 表示从未成功过。
+	//
+	// 这是「数据有多旧」的直接答案——snapshot_age_seconds 量的是快照对象
+	// 的年龄，poll 模式下它一直很小，看不出数据其实已经陈旧很久。
+	LastSuccessAge() time.Duration
+	// StaleAges 返回「端点名 → 导出的值有多旧（秒）」，只含正在沿用陈旧值的端点。
+	//
+	// 与 LastSuccessAge 一样，来自**最近一份快照**而不是客户端的内部状态——
+	// 被 profile 停采的端点不在快照里，因此不会被算成「陈旧」。
+	StaleAges() map[string]float64
 }
 
 // CollectorOptions 是 Collector 的构造参数。
@@ -139,7 +149,8 @@ func New(opts CollectorOptions) (*Collector, error) {
 		self: newSelfMetrics(selfMetricOptions{
 			Namespace: ns, Mode: opts.Source.Mode(), Version: opts.Version,
 			Prof: prof, Host: opts.Host, Logger: logger,
-			BreakerState: opts.Source.BreakerState,
+			BreakerState:   opts.Source.BreakerState,
+			LastSuccessAge: opts.Source.LastSuccessAge,
 		}),
 		logger: logger,
 	}

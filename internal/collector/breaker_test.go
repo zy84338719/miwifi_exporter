@@ -3,6 +3,7 @@ package collector_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -21,6 +22,8 @@ type mutableSource struct {
 func (m *mutableSource) Collect(context.Context) *router.Snapshot { return nil }
 func (m *mutableSource) Mode() string                             { return "pull" }
 func (m *mutableSource) BreakerState() string                     { return m.state }
+func (m *mutableSource) LastSuccessAge() time.Duration            { return 0 }
+func (m *mutableSource) StaleAges() map[string]float64            { return nil }
 
 // TestBreakerStateMetric 验证熔断状态会变成可监控的指标。
 //

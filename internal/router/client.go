@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oekit/concurrency/breaker"
@@ -145,9 +146,18 @@ type Client struct {
 	// 登录本身只有两个 RTT，串行化的代价可以忽略。
 	loginMu sync.Mutex
 
-	// goodMu 保护 lastGood；lastGood 的 value 是 *T（指向快照里的字段）。
-	goodMu   sync.Mutex
-	lastGood map[string]any
+	// goodMu 保护 lastGood 与 lastGoodAt；lastGood 的 value 是 *T（指向快照里的字段）。
+	//
+	// lastGoodAt 记的是「这个值是哪一刻取到的」——没有它就答不出
+	// 「当前导出的数据有多旧」。
+	goodMu     sync.Mutex
+	lastGood   map[string]any
+	lastGoodAt map[string]time.Time
+	// lastSuccessAt 是本机最近一次**有端点成功**的时刻（纳秒）。
+	//
+	// 用 atomic 而不是 goodMu 保护：它被 LastSuccessAge 高频读取，
+	// 且与采集写路径无关，独立存更省锁。
+	lastSuccessAt atomic.Int64
 
 	// errMu 保护 lastErrors：最近一轮采集里各失败端点的错误文本，
 	// 供 /routers 展示。指标只能说「哪个端点挂了」，原因只有这里有。
@@ -240,6 +250,7 @@ func New(opts Options) (*Client, error) {
 		stokTTLValue:     ttl,
 		timeoutOverrides: opts.EndpointTimeouts,
 		lastGood:         make(map[string]any),
+		lastGoodAt:       make(map[string]time.Time),
 	}
 	c.endpoints = c.buildEndpoints()
 	return c, nil
@@ -442,6 +453,26 @@ func newBreaker(host string, onChange func(from, to string)) breaker.Breaker {
 		}))
 	}
 	return breaker.NewBreaker("miwifi-router", opts...)
+}
+
+// LastSuccessAge 返回本机最近一次「有端点成功取数」距今多久。
+//
+// 从未成功过返回 0——那台路由器还没被采到过任何东西，
+// 「有多旧」这个问题此时没有意义（没有旧数据）。
+//
+// 为什么需要它：snapshot_age_seconds 量的是「快照对象有多新」，
+// poll 模式下每轮都新建快照，它永远很小；而**数据**可能已经陈旧十几个小时。
+// 这个指标量的才是「数据有多旧」。
+func (c *Client) LastSuccessAge() time.Duration {
+	ns := c.lastSuccessAt.Load()
+	if ns == 0 {
+		return 0
+	}
+	age := time.Since(time.Unix(0, ns))
+	if age < 0 {
+		return 0
+	}
+	return age
 }
 
 // BreakerState 返回熔断器当前状态（"closed" / "open" / "half-open"）。

@@ -53,6 +53,14 @@ func (p *PullSource) Mode() string { return "pull" }
 // BreakerState 实现 Source。
 func (p *PullSource) BreakerState() string { return p.client.BreakerState() }
 
+// LastSuccessAge 实现 Source。
+func (p *PullSource) LastSuccessAge() time.Duration { return p.client.LastSuccessAge() }
+
+// StaleAges 实现 Source。
+func (p *PullSource) StaleAges() map[string]float64 {
+	return staleAgesOf(p.last.Load())
+}
+
 // Collect 实现 Source。
 //
 // 超时兜底的取舍：ctx 超时意味着这次采集没跑完。此时返回上一次成功的快照并
@@ -121,6 +129,14 @@ func (p *PollSource) Mode() string { return "poll" }
 // BreakerState 实现 Source。
 func (p *PollSource) BreakerState() string { return p.client.BreakerState() }
 
+// LastSuccessAge 实现 Source。
+func (p *PollSource) LastSuccessAge() time.Duration { return p.client.LastSuccessAge() }
+
+// StaleAges 实现 Source。
+func (p *PollSource) StaleAges() map[string]float64 {
+	return staleAgesOf(p.current.Load())
+}
+
 // Collect 实现 Source：只读快照，绝不发起网络请求。
 func (p *PollSource) Collect(context.Context) *router.Snapshot {
 	if snap := p.current.Load(); snap != nil {
@@ -167,6 +183,27 @@ func (p *PollSource) pollOnce(ctx context.Context) {
 	snap := p.client.FetchAll(ctx)
 	p.current.Store(snap)
 	p.ready.Store(true)
+}
+
+// staleAgesOf 从快照里挑出「正在沿用陈旧值」的端点及其陈旧时长。
+//
+// 只看快照而不是客户端的内部留档：被 profile 停采的端点不在快照里，
+// 因此不会被算成「陈旧」——停采是「不再问它」，不是「它的值旧了」。
+func staleAgesOf(snap *router.Snapshot) map[string]float64 {
+	if snap == nil {
+		return nil
+	}
+	var out map[string]float64
+	for name, st := range snap.Endpoint {
+		if !st.Stale {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]float64)
+		}
+		out[name] = st.StaleAge.Seconds()
+	}
+	return out
 }
 
 // emptySnapshot 是一份全零快照，用于「从未成功采集过」的场景。

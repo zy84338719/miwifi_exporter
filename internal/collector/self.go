@@ -41,7 +41,8 @@ type selfMetrics struct {
 	breakerState       *prometheus.GaugeVec
 	breakerTransitions *prometheus.CounterVec
 	// breakerStateFn 是熔断状态的读取入口（见 selfMetricOptions.BreakerState）。
-	breakerStateFn func() string
+	breakerStateFn   func() string
+	lastSuccessAgeFn func() time.Duration
 	// lastBreakerState 记住上一次观察到的熔断状态，用来识别状态迁移。
 	//
 	// 初值 -1 表示「还没观察过」——首次采集不计入迁移次数，
@@ -54,6 +55,20 @@ type selfMetrics struct {
 	// 十个路由器接口——对家用路由器是实打实的负担。折叠到底生效没有，
 	// 此前只能靠耗时猜（上游 concurrency#18 补的 DoShared 给了确定信号）。
 	scrapeShared *prometheus.CounterVec
+	// endpointStaleAge 是「当前导出的这个端点的值有多旧」（秒）。
+	// 刚采到是 0；沿用陈旧值时是上次成功取数距今的时间。
+	//
+	// 为什么必须有它：poll 模式下每轮都新建快照，snapshot_age_seconds
+	// 一直显示「几秒前更新」——**看起来很新鲜**，而真实数据可能已经
+	// 陈旧十几个小时（真机实测：路由器 httpd 卡死 12 小时，
+	// snapshot_age 始终 < 30s，看不出数据早就没更新了）。
+	endpointStaleAge *prometheus.GaugeVec
+	// lastSuccessAge 是这台路由器最后一次成功采集距今多久（秒）。
+	//
+	// 与 endpointStaleAge 的区别：后者是逐端点的（某个接口坏了但别的还好），
+	// 这个是整台维度的（「这台路由器最后正常是什么时候」）——告警里更想知道的
+	// 通常是后者。0 表示从未成功采集过。
+	lastSuccessAge *prometheus.GaugeVec
 	// prof 用于在 Collect 时现算 endpoint_supported。
 	//
 	// 为什么不放在 Observe 里更新：Observe 是被**另一个** Collector
@@ -81,6 +96,11 @@ type selfMetricOptions struct {
 	// 推法会让指标随机滞后一拍（同一个坑 endpoint_supported 已经踩过）。
 	// 自己拉就没有顺序问题。
 	BreakerState func() string
+	// LastSuccessAge 返回最近一次成功采集距今多久（0 = 从未成功过）。
+	//
+	// 与 BreakerState 同样做成「由 selfMetrics 自己去拉」——
+	// 跨 collector 推值会因 prometheus.Registry 的收集顺序不确定而滞后一拍。
+	LastSuccessAge func() time.Duration
 }
 
 // buildInfo 是 exporter 的构建信息。
@@ -175,10 +195,19 @@ func newSelfMetrics(opts selfMetricOptions) *selfMetrics {
 			Namespace: ns, Subsystem: exporter, Name: "scrape_shared_total",
 			Help: "复用并发中采集结果的 scrape 次数（未真的去问路由器）",
 		}, []string{"host", "mode"}),
-		prof:           opts.Prof,
-		host:           opts.Host,
-		mode:           opts.Mode,
-		breakerStateFn: opts.BreakerState,
+		endpointStaleAge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: ns, Subsystem: exporter, Name: "endpoint_stale_age_seconds",
+			Help: "当前导出的该端点的值有多旧（秒）——刚采到为 0，沿用陈旧值时是上次成功取数距今的时间",
+		}, []string{"host", "endpoint"}),
+		lastSuccessAge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: ns, Subsystem: exporter, Name: "last_success_age_seconds",
+			Help: "该路由器最后一次成功采集距今多久（秒）——0 表示从未成功采集过",
+		}, []string{"host"}),
+		prof:             opts.Prof,
+		host:             opts.Host,
+		mode:             opts.Mode,
+		breakerStateFn:   opts.BreakerState,
+		lastSuccessAgeFn: opts.LastSuccessAge,
 	}
 	m.lastBreakerState.Store(breakerStateUnknown)
 
@@ -205,6 +234,10 @@ func newSelfMetrics(opts selfMetricOptions) *selfMetrics {
 	m.routerUp.WithLabelValues(h).Set(0)
 	m.breakerState.WithLabelValues(h).Set(float64(breakerClosed))
 	m.scrapeShared.WithLabelValues(h, opts.Mode)
+	m.lastSuccessAge.WithLabelValues(h).Set(0)
+	for _, name := range profile.AllEndpoints {
+		m.endpointStaleAge.WithLabelValues(h, name).Set(0)
+	}
 
 	return m
 }
@@ -232,6 +265,8 @@ func (m *selfMetrics) Describe(ch chan<- *prometheus.Desc) {
 	m.breakerState.Describe(ch)
 	m.breakerTransitions.Describe(ch)
 	m.scrapeShared.Describe(ch)
+	m.endpointStaleAge.Describe(ch)
+	m.lastSuccessAge.Describe(ch)
 }
 
 // Collect 供 prometheus.Collector 接口使用。
@@ -239,6 +274,7 @@ func (m *selfMetrics) Collect(ch chan<- prometheus.Metric) {
 	// 熔断状态在这里现读现算：它与其它 gauge 同属一次 Gather，
 	// 不会出现「这个指标是上一轮的、那个指标是这一轮的」的错位。
 	m.observeBreaker()
+	m.observeLastSuccessAge()
 
 	// 在自己的 Collect 里刷新，保证本次抓取看到的就是当前 profile 状态。
 	// 先整体重置：reason 是标签值，停采原因变了之后旧标签组合必须消失，
@@ -291,6 +327,20 @@ func (m *selfMetrics) Collect(ch chan<- prometheus.Metric) {
 	m.breakerState.Collect(ch)
 	m.breakerTransitions.Collect(ch)
 	m.scrapeShared.Collect(ch)
+	m.endpointStaleAge.Collect(ch)
+	m.lastSuccessAge.Collect(ch)
+}
+
+// observeLastSuccessAge 写「这台路由器最后一次成功采集距今多久」。
+//
+// 这是告警里最该有的一句话：「它最后一次正常是什么时候」。
+// 之前只有 snapshot_age_seconds，而它量的是快照对象的年龄——
+// poll 模式下每轮都新建快照，它永远很小，看不出数据已经陈旧多久。
+func (m *selfMetrics) observeLastSuccessAge() {
+	if m.lastSuccessAgeFn == nil {
+		return
+	}
+	m.lastSuccessAge.WithLabelValues(m.host).Set(m.lastSuccessAgeFn().Seconds())
 }
 
 // observeBreaker 把熔断器当前状态写进指标，并识别状态迁移。
@@ -353,6 +403,12 @@ func (m *selfMetrics) Observe(mode string, elapsed time.Duration, snap *router.S
 		m.endpointUp.WithLabelValues(h, name).Set(up)
 		m.endpointStale.WithLabelValues(h, name).Set(stale)
 		m.endpointDur.WithLabelValues(h, name).Set(st.Elapsed.Seconds())
+		// 「当前导出的值有多旧」：刚采到是 0，沿用陈旧值时是上次成功的距今时长。
+		//
+		// 这一条与 endpoint_stale 互补：stale 回答「是不是旧值」，
+		// 这里回答「旧了多久」。只有前者的话，陈旧 5 秒和陈旧 12 小时
+		// 长得一模一样。
+		m.endpointStaleAge.WithLabelValues(h, name).Set(st.StaleAge.Seconds())
 	}
 
 	// scrape_total 的 success/partial 仍按「是否所有端点都成功」分档——

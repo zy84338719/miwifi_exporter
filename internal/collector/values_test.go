@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/helloworlde/miwifi-exporter/internal/profile"
 	"github.com/helloworlde/miwifi-exporter/internal/router"
@@ -15,6 +16,8 @@ type stubSource struct{}
 func (stubSource) Collect(context.Context) *router.Snapshot { return nil }
 func (stubSource) Mode() string                             { return "pull" }
 func (stubSource) BreakerState() string                     { return "closed" }
+func (stubSource) LastSuccessAge() time.Duration            { return 0 }
+func (stubSource) StaleAges() map[string]float64            { return nil }
 
 func TestSubnetMaskToLen(t *testing.T) {
 	tests := []struct {
