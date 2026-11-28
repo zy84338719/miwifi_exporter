@@ -85,8 +85,16 @@ def parse_schema_line(line):
     return name.split(" ")[0], labels
 
 
+# urllib 在 macOS 上会读**系统代理设置**（getproxies_macosx_sysconf），
+# 而 curl 不会。开着 Clash/Surge 之类的代理时，urllib 会被代理劫走，
+# 访问本机 port-forward 直接返回 404 —— 跟 Prometheus 一点关系没有，
+# 但报错看着像 Prometheus 挂了，很容易误判。
+# 所以这里显式用空 ProxyHandler 绕开代理。
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def fetch(url):
-    with urllib.request.urlopen(url, timeout=15) as r:
+    with _OPENER.open(url, timeout=15) as r:
         return r.read().decode("utf-8", "replace")
 
 

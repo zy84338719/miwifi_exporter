@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## 1.21.8
+
+### 修复：PromQL 校验脚本在 macOS 上被系统代理劫持，报 404
+
+`deploy/validate-promql.py` 用 `urllib.request` 拉 `/metrics`。macOS 上
+`urllib` 会读**系统代理设置**（`getproxies_macosx_sysconf`），而 curl 不会。
+开着 Clash/Surge 之类的代理时，urllib 会被代理劫走，访问本机 port-forward
+直接返回 **404** —— 跟 Prometheus 一点关系没有，但报错看着像 Prometheus 挂了，
+极易误判成「集群出问题了」。
+
+修法：显式用空 `ProxyHandler` 绕开代理。
+
+实测（studio-prod，修复前 → 修复后）:
+
+- 修复前: `--fetch 127.0.0.1:9090` 直接抛 `HTTPError 404`;
+- 修复后: 四个端点全拉
+  （`10.10.10.31:9001`、`10.10.30.71:9001`、`10.10.10.31:9101`、`10.10.30.71:9101`）
+  → 68 处指标/label 引用**全部命中**，exit 0。
+
+CI 跑的是 `--schema`（离线读仓库里的黄金文件，不走网络），所以之前一直没暴露。
+`deploy/validate-dashboards.py` 用的是 `subprocess` 调 curl，不受影响。
+
 ## 1.21.7
 
 ### 修复：三个面板在「当前为 0」时显示 No data 而不是 0
