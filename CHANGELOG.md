@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 1.21.10
+
+### 修复：路由器会话凭据 stok 随错误消息泄露到 /routers
+
+stok 是小米路由器的会话凭据，拿到它就能直接调路由器 API。
+
+而 Go 的 `http.Client` 失败时返回的是 `*url.Error`，它的文本里带**完整 URL** ——
+URL 里就有 stok（请求路径是 `/cgi-bin/luci/;stok=%s/%s`）。于是错误文本一路流到:
+
+- collector 的 `EndpointErrors` → `/routers`（**无认证**的 HTTP 接口）;
+- 容器日志。
+
+真机上实测到过这条路径（2026-11-28，Home-RA70 的 `status` 端点超时），`/routers`
+的响应里明明白白写着:
+
+```
+请求路由器失败: Get "http://192.168.31.1/cgi-bin/luci/;stok=d4bf7f88.../api/misystem/status": context deadline exceeded
+```
+
+修法: 在错误源头把 `;stok=<token>` 换成 `;stok=***`。只抹凭据，不动诊断信息 ——
+端点名、错误原因（超时/连接拒绝/404）全都保留，排障价值不受影响。
+
+新增 `TestStokNotLeakedInEndpointErrors`：让假路由器的延迟大于客户端超时，
+逼出传输层错误（`*url.Error`），断言 `LastErrors()` 里不含 stok、且仍含抹过的
+`stok=***` 标记。反向验证过 —— 把 `redactStok` 改成空操作后测试立刻变红，
+并精确指出泄露的端点。
+
 ## 1.21.9
 
 ### 修复：测试端口分配没有唯一性保证，CI 偶发红

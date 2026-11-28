@@ -388,7 +388,7 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	err := c.breaker.DoWithAcceptable(ctx, func() error {
 		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 		if err != nil {
-			return oerr.Wrap(err, "构造请求失败")
+			return oerr.Wrap(redactStok(err), "构造请求失败")
 		}
 		req.Header.Set("User-Agent", userAgent)
 		req.Header.Set("Accept", "application/json, text/plain, */*")
@@ -398,7 +398,7 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return oerr.Wrap(err, "请求路由器失败")
+			return oerr.Wrap(redactStok(err), "请求路由器失败")
 		}
 		defer resp.Body.Close()
 
