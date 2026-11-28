@@ -1058,6 +1058,121 @@
         }
       },
       "description": "状态：0=closed 正常放行，1=open 熔断中，2=half-open 半开探测。跳闸次数是状态迁移的速率。"
+    },
+    {
+      "type": "stat",
+      "title": "最后一次成功采集（距今）",
+      "id": 20,
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 38
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "miwifi_exporter_last_success_age_seconds",
+          "legendFormat": "{{host}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 300
+              },
+              {
+                "color": "red",
+                "value": 3600
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "orientation": "auto"
+      },
+      "description": "这台路由器最后一次成功采集到数据距今多久。0 = 从未成功采集过。与 snapshot_age_seconds 的区别：后者量的是快照对象的年龄，poll 模式下每轮都新建快照，它永远很小；这个量的是**数据**的年龄。"
+    },
+    {
+      "type": "timeseries",
+      "title": "端点数据陈旧时长",
+      "id": 21,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 42
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "miwifi_exporter_endpoint_stale_age_seconds > 0",
+          "legendFormat": "{{host}} {{endpoint}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "正在沿用陈旧值的端点，其值已经有多旧（秒）。与 endpoint_stale 互补：那个说「是不是旧值」，这个说「旧了多久」。"
     }
   ],
   "refresh": "30s",

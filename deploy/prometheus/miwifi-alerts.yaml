@@ -120,6 +120,26 @@ groups:
             采集结果为 failure（连一个端点都没成功）。
             通常意味着路由器完全不可达或会话失效。
 
+      # ── 数据陈旧时长 ─────────────────────────────────────────────
+      # endpoint_stale 只说「这个值是旧的」，endpoint_stale_age_seconds
+      # 说「旧了多久」。两者的处置不同：刚失败一次的旧值不值钱，
+      # 陈旧一小时的旧值说明那个端点已经彻底坏了（或路由器早就 down 了）。
+      #
+      # 为什么不用 last_success_age_seconds 单独告警：它与 router_up==0
+      # 高度重合（整机采不到数据时两者同时成立），会造出重复告警。
+      # 逐端点的年龄才是新增信息——它能区分「整机 down」与「单个端点坏了」。
+      - alert: MiwifiEndpointDataStale
+        expr: miwifi_exporter_endpoint_stale_age_seconds > 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} 的端点 {{ $labels.endpoint }} 数据已陈旧 1 小时以上"
+          description: >-
+            该端点的值已连续 1 小时以上没有成功更新，当前导出的是陈旧值。
+            可能是该端点本身坏了，也可能是路由器整体不可达——
+            对照 miwifi_exporter_router_up 与 miwifi_exporter_last_success_age_seconds 判断。
+
       # ── 熔断器打开 ───────────────────────────────────────────────
       # breaker_state：0=closed 正常放行，1=open 熔断中，2=half-open 半开探测。
       #
