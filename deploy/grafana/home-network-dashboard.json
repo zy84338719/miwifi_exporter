@@ -1575,6 +1575,186 @@
           "sort": "desc"
         }
       }
+    },
+    {
+      "type": "stat",
+      "title": "NAS 可达（主地址）",
+      "id": 29,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 58
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "nas_reachable{addr=\"10.10.10.253\"}",
+          "legendFormat": "NAS .253",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "orientation": "auto"
+      },
+      "description": "家侧 NAS 主地址（eth0）的可达性，由采集机 10.10.10.31 每分钟探测一次。 0 = 不可达 —— NAS 上跑着 Forgejo 的 PostgreSQL、MinIO、Harbor。"
+    },
+    {
+      "type": "stat",
+      "title": "NAS 可达（第二块网卡）",
+      "id": 30,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 58
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "nas_reachable{addr=\"10.10.10.252\"}",
+          "legendFormat": "NAS .252",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "orientation": "auto"
+      },
+      "description": "NAS 第二块网卡（eth1）的可达性。它是「整机挂了」与「只有主地址不答 ARP」的区分点： 前者两个地址同时不通，后者只有 .253 不通。"
+    },
+    {
+      "type": "stat",
+      "title": "NAS 探针新鲜度",
+      "id": 31,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 58
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "time() - nas_probe_timestamp",
+          "legendFormat": "探针延迟",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 600
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "orientation": "auto"
+      },
+      "description": "探针最后一次成功运行距今多久（秒）。正常是 0~60 秒（每分钟一次）；**超过 600 秒变红 = 探针自己停了** —— 那时上面两个 NAS 可达面板都不可信，「看不见」不等于「正常」。查采集机 10.10.10.31 上的 ~/bin/nas-probe.sh 与 crontab 条目。"
     }
   ],
   "refresh": "30s",

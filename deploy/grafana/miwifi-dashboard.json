@@ -1173,6 +1173,117 @@
         }
       },
       "description": "正在沿用陈旧值的端点，其值已经有多旧（秒）。与 endpoint_stale 互补：那个说「是不是旧值」，这个说「旧了多久」。末尾的 or vector(0) 保证「当前没有陈旧端点」时显示 0 而不是空。"
+    },
+    {
+      "type": "stat",
+      "title": "路由器登录状态",
+      "id": 22,
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 38
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "miwifi_exporter_login_ok",
+          "legendFormat": "{{host}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "orientation": "auto"
+      },
+      "description": "每台路由器最近一次登录尝试是否成功（1=成功，0=失败）。0 说明卡在登录阶段 —— 还没拿到 stok，一个端点都没开始采。 与「路由器可达」不同：这个直接指出是**登录**坏了还是**端点**坏了。"
+    },
+    {
+      "type": "timeseries",
+      "title": "登录耗时",
+      "id": 23,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 42
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "miwifi_exporter_login_duration_seconds",
+          "legendFormat": "{{host}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "最近一次登录尝试的耗时（秒）。突然变慢往往比彻底失败更早暴露问题：设备的 httpd/CGI 开始卡住时，这里会先一步抬头。"
     }
   ],
   "refresh": "30s",

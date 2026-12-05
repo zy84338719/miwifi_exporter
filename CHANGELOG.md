@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### 新增：登录状态与 NAS 存活进 Grafana 面板
+
+新指标不能只躺在 Prometheus 里 —— 得能在图上看。
+
+`miwifi-dashboard.json`（+2 面板）：
+
+- **路由器登录状态**（stat，逐台 1/0）—— 一眼看出是「登录坏了」还是「端点坏了」;
+- **登录耗时**（timeseries）—— 设备的 httpd/CGI 开始卡住时，这里会先一步抬头。
+
+`home-network-dashboard.json`（+3 面板）：
+
+- **NAS 可达（主地址 .253）** / **NAS 可达（第二块网卡 .252）** —— 区分「整机挂了」
+  与「只有主地址不答 ARP」;
+- **NAS 探针新鲜度** —— 探针自己停了的话，上面两个面板都不可信，「看不见」不等于「正常」。
+  它的阈值方向与 0/1 类指标相反：**越大越坏**，>600 秒变红。
+
+（纯部署改动，不影响二进制，不需要重新发镜像；dashboard 由 infra 仓的
+ConfigMap 下发，`observability/monitoring/gen-dashboard-configmap.py` 重新生成即可。）
+
 ## 1.21.11
 
 ### 新增：登录状态指标 —— 让「为什么采不到数据」一眼可见

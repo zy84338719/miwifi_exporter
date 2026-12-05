@@ -110,3 +110,5 @@ miwifi_wan_upload_traffic{host}
 miwifi_wifi_detail{band_list,channel,host,ssid,status}
 miwifi_wifi_device_signal{band,host,mac}
 miwifi_wifi_sta_count{band,host}
+nas_probe_timestamp
+nas_reachable{addr}
