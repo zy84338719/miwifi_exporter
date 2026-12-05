@@ -24,6 +24,7 @@ func (m *mutableSource) Mode() string                             { return "pull
 func (m *mutableSource) BreakerState() string                     { return m.state }
 func (m *mutableSource) LastSuccessAge() time.Duration            { return 0 }
 func (m *mutableSource) StaleAges() map[string]float64            { return nil }
+func (m *mutableSource) LoginState() router.LoginState            { return router.LoginState{} }
 
 // TestBreakerStateMetric 验证熔断状态会变成可监控的指标。
 //

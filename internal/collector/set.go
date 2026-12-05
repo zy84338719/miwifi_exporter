@@ -469,6 +469,18 @@ type RouterStatus struct {
 	// 陈旧值的端点。与 endpoint_stale 指标互补：那个说「是不是旧值」，
 	// 这个说「旧了多久」。
 	StaleEndpoints map[string]float64 `json:"staleEndpoints,omitempty"`
+	// LoginOK 是最近一次登录尝试是否成功；LoginFailures 是累计失败次数。
+	//
+	// 为什么把它们放进 /routers：endpointErrors 里那句「circuit breaker is open」
+	// 只说明「本地拒绝」，**看不出根因在登录阶段还是端点阶段**。
+	// 2026-12-06 排查影棚 RP04 时，指标与 /routers 都只有 breaker=open，
+	// 真因（设备的 CGI 挂了，登录页一个字节都不回）只能翻容器日志再手工 curl
+	// 才定位到。这两个字段把那个判断变成一眼可见。
+	//
+	// LoginAttempted=false 表示还没登录过，此时 OK/Failures 都没有意义。
+	LoginAttempted bool  `json:"loginAttempted"`
+	LoginOK        bool  `json:"loginOk"`
+	LoginFailures  int64 `json:"loginFailures"`
 }
 
 // SchemaDivergence 返回各台之间的全部端点集合差异说明（不分成因）。
@@ -721,6 +733,7 @@ func (s *Set) takeRequestContext() context.Context {
 func (s *Set) Status() []RouterStatus {
 	out := make([]RouterStatus, 0, len(s.instances))
 	for _, inst := range s.instances {
+		ls := inst.Client.LoginState()
 		st := RouterStatus{
 			Host:                  inst.Spec.Host,
 			IP:                    inst.Spec.IP,
@@ -736,6 +749,9 @@ func (s *Set) Status() []RouterStatus {
 			BreakerState:          inst.Client.BreakerState(),
 			LastSuccessAgeSeconds: inst.Client.LastSuccessAge().Seconds(),
 			StaleEndpoints:        inst.Source.StaleAges(),
+			LoginAttempted:        ls.Attempted,
+			LoginOK:               ls.OK,
+			LoginFailures:         ls.Failures,
 		}
 		if inst.poller != nil {
 			st.Ready = inst.poller.Ready()

@@ -14,6 +14,7 @@
 #      只是版本没对齐。这类问题靠脚本是查不出来的，得对版本。
 #
 ikuai_breaker_state{caller,kind,service}
+ikuai_collect_success{lane,router}
 ikuai_connections_total{router}
 ikuai_connections{protocol,router}
 ikuai_cpu_temperature_celsius{router}
@@ -25,6 +26,7 @@ ikuai_device_info{comment,hostname,interface,ip_addr,mac,router}
 ikuai_device_upload_bytes_total{ip_addr,mac,router}
 ikuai_device_upload_speed_bytes{ip_addr,mac,router}
 ikuai_devices_online_total{router}
+ikuai_wan_sample_age_seconds{interface,router}
 ikuai_interface_connections{comment,interface,ip_addr,router}
 ikuai_interface_download_bytes_total{comment,interface,ip_addr,router}
 ikuai_interface_download_speed_bytes{comment,interface,ip_addr,router}
@@ -78,6 +80,9 @@ miwifi_exporter_endpoint_supported{endpoint,host}
 miwifi_exporter_endpoint_up{endpoint,host}
 miwifi_exporter_goroutines
 miwifi_exporter_heap_inuse_bytes
+miwifi_exporter_login_duration_seconds{host}
+miwifi_exporter_login_failures_total{host}
+miwifi_exporter_login_ok{host}
 miwifi_exporter_memory_sys_bytes
 miwifi_exporter_router_up{host}
 miwifi_exporter_scrape_duration_seconds{host,mode}

@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+## 1.21.11
+
+### 新增：登录状态指标 —— 让「为什么采不到数据」一眼可见
+
+| 指标 | 含义 |
+|------|------|
+| `miwifi_exporter_login_ok{host}` | 最近一次登录尝试是否成功（1/0） |
+| `miwifi_exporter_login_duration_seconds{host}` | 最近一次登录尝试的耗时（秒） |
+| `miwifi_exporter_login_failures_total{host}` | 登录失败累计次数 |
+
+为什么要有它：2026-12-06 排查影棚 RP04 时，指标上只有 `router_up=0` 与
+`breaker=open`，**看不出根因在登录阶段还是端点阶段**。真因是设备的 CGI 挂了
+（登录页一个字节都不回），只能翻容器日志再手工 curl 逐个路径试，前后半小时。
+
+现在三种形态直接可分：
+
+- `login_ok=1` + `breaker=open` ⇒ 登录没问题，熔断是端点连着失败触发的
+- `login_ok=0` ⇒ 卡在登录阶段（登录页取不到 / 口令被拒）
+- `login_ok=1` + `breaker=closed` ⇒ 一切正常
+
+`/routers` 也多了 `loginAttempted` / `loginOk` / `loginFailures` 三个字段。
+新增告警 `MiwifiLoginFailed`（持续 10 分钟登录失败）。
+
+### 修复：家庭总览两个面板的 PromQL 语法错误
+
+`min(ikuai_collect_success){site=~"$site"}` —— 标签选择器写在了聚合函数**外面**。
+PromQL 要求选择器在括号内，Prometheus 直接拒绝：
+
+```
+parse error: unexpected "{"
+```
+
+Grafana 里这两个面板（采集路健康 / WAN数据新鲜度）一直是坏的。
+已改成 `min(ikuai_collect_success{site=~"$site"})` 与
+`max(ikuai_wan_sample_age_seconds{site=~"$site"})`。
+
+### 修复：PromQL 黄金文件漏了两个 ikuai 新指标
+
+`ikuai_collect_success` 与 `ikuai_wan_sample_age_seconds` 是 ikuai exporter 1.5.0
+才有的指标，而黄金文件停留在 1.3.1 时代 —— 于是 `validate-promql.py --schema`
+在本地是红的（CI 一直跑在旧 tag 上，所以没暴露）。已补进黄金文件。
+
 ### Changed
 
 - **总览看板补 4 个面板**（24 → 28）：采集路健康、WAN 数据新鲜度、

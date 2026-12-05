@@ -146,6 +146,13 @@ type Client struct {
 	// 登录本身只有两个 RTT，串行化的代价可以忽略。
 	loginMu sync.Mutex
 
+	// loginState 记录最近一次登录尝试的结果。
+	//
+	// 单独一把锁：它跟 stokMu 保护的不是一回事（stokMu 保护 stok 本身），
+	// 而且它要在登录路径上被高频写。
+	loginStateMu sync.RWMutex
+	loginState   LoginState
+
 	// goodMu 保护 lastGood 与 lastGoodAt；lastGood 的 value 是 *T（指向快照里的字段）。
 	//
 	// lastGoodAt 记的是「这个值是哪一刻取到的」——没有它就答不出
@@ -485,6 +492,55 @@ func (c *Client) LastSuccessAge() time.Duration {
 // 把它暴露出来，指标与 /routers 就能区分这两种形态，而不是只看到一句
 // "circuit breaker is open"。
 func (c *Client) BreakerState() string { return c.breaker.State().String() }
+
+// LoginState 是「最近一次登录尝试」的一帧状态。
+//
+// 为什么需要它：采集失败时，指标上原本只能看到「端点全失败」和「熔断打开」，
+// 但真正的原因——**登录阶段就挂了**还是**登录成功、只是端点坏了**——在指标里
+// 分不出来。2026-12-06 排查影棚 RP04 就吃过这个亏：指标只有 router_up=0 与
+// breaker=open，真因（设备的 CGI 挂了，登录页一个字节都不回）只能翻容器日志
+// 再手工 curl 才定位到，前后半小时。
+//
+// 现在三种形态在指标上直接可分：
+//
+//	login_ok=1  breaker=open   ⇒ 登录没问题，熔断是端点连着失败触发的
+//	login_ok=0                   ⇒ 卡在登录阶段（登录页取不到 / 口令被拒）
+//	login_ok=1  breaker=closed  ⇒ 一切正常
+type LoginState struct {
+	// Attempted 表示至少尝试过一次登录。
+	//
+	// 没试过时其它字段都没有意义，此时**不产出指标**——
+	// 把「还没试」说成「试了并失败」会造出一个假的故障。
+	Attempted bool
+	// OK 表示最近一次登录尝试是否成功。
+	OK bool
+	// Duration 是最近一次登录尝试的耗时。
+	//
+	// 它能提前发现「慢」：登录还没到超时、但已经比平时慢一个数量级时，
+	// 往往就是设备 CGI 开始卡住的早期信号。
+	Duration time.Duration
+	// Failures 是进程内累计的登录失败次数。
+	Failures int64
+}
+
+// LoginState 返回最近一次登录尝试的结果。
+func (c *Client) LoginState() LoginState {
+	c.loginStateMu.RLock()
+	defer c.loginStateMu.RUnlock()
+	return c.loginState
+}
+
+// recordLogin 记录一次登录尝试的结果。
+func (c *Client) recordLogin(ok bool, d time.Duration) {
+	c.loginStateMu.Lock()
+	defer c.loginStateMu.Unlock()
+	c.loginState.Attempted = true
+	c.loginState.OK = ok
+	c.loginState.Duration = d
+	if !ok {
+		c.loginState.Failures++
+	}
+}
 
 // isTransportError 判断错误是否属于「路由器可能暂时不可用」这一类。
 //

@@ -40,6 +40,23 @@ type selfMetrics struct {
 	// 不把它们分开，只能在 /routers 里读到一句 "circuit breaker is open"。
 	breakerState       *prometheus.GaugeVec
 	breakerTransitions *prometheus.CounterVec
+	// loginOK 是最近一次登录尝试是否成功；loginDuration 是它的耗时；
+	// loginFailures 是累计登录失败次数。
+	//
+	// 为什么值得单独一族：「采不到数据」的原因分两层——**登录阶段就挂了**
+	// 还是**登录成功、只是端点坏了**。不把它们分开，指标上只能看到
+	// router_up=0 与 breaker=open，真因只能翻日志（2026-12-06 排查影棚
+	// RP04 时就是这么花的半小时）。
+	loginOK       *prometheus.GaugeVec
+	loginDuration *prometheus.GaugeVec
+	loginFailures *prometheus.CounterVec
+	// loginStateFn 是登录状态的读取入口（见 selfMetricOptions.LoginState）。
+	loginStateFn func() router.LoginState
+	// lastLoginFailures 记住上一次观察到的累计失败数。
+	//
+	// 客户端给的是「累计值」，而 counter 只能 Add 不能 Set，
+	// 所以这里存上次值、只把增量加上去。
+	lastLoginFailures int64
 	// breakerStateFn 是熔断状态的读取入口（见 selfMetricOptions.BreakerState）。
 	breakerStateFn   func() string
 	lastSuccessAgeFn func() time.Duration
@@ -101,6 +118,11 @@ type selfMetricOptions struct {
 	// 与 BreakerState 同样做成「由 selfMetrics 自己去拉」——
 	// 跨 collector 推值会因 prometheus.Registry 的收集顺序不确定而滞后一拍。
 	LastSuccessAge func() time.Duration
+	// LoginState 返回最近一次登录尝试的结果（见 router.LoginState）。
+	//
+	// 与 BreakerState 同样做成「由 selfMetrics 自己去拉」——跨 collector 推值
+	// 会因 prometheus.Registry 的收集顺序不确定而滞后一拍。
+	LoginState func() router.LoginState
 }
 
 // buildInfo 是 exporter 的构建信息。
@@ -203,11 +225,24 @@ func newSelfMetrics(opts selfMetricOptions) *selfMetrics {
 			Namespace: ns, Subsystem: exporter, Name: "last_success_age_seconds",
 			Help: "该路由器最后一次成功采集距今多久（秒）——0 表示从未成功采集过",
 		}, []string{"host"}),
+		loginOK: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: ns, Subsystem: exporter, Name: "login_ok",
+			Help: "最近一次登录尝试是否成功（1=成功，0=失败）——0 说明卡在登录阶段（登录页取不到/口令被拒），不是端点的问题",
+		}, []string{"host"}),
+		loginDuration: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: ns, Subsystem: exporter, Name: "login_duration_seconds",
+			Help: "最近一次登录尝试的耗时（秒）——比平时慢一个数量级通常是设备开始卡住的早期信号",
+		}, []string{"host"}),
+		loginFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: ns, Subsystem: exporter, Name: "login_failures_total",
+			Help: "登录失败累计次数",
+		}, []string{"host"}),
 		prof:             opts.Prof,
 		host:             opts.Host,
 		mode:             opts.Mode,
 		breakerStateFn:   opts.BreakerState,
 		lastSuccessAgeFn: opts.LastSuccessAge,
+		loginStateFn:     opts.LoginState,
 	}
 	m.lastBreakerState.Store(breakerStateUnknown)
 
@@ -282,6 +317,9 @@ func (m *selfMetrics) Describe(ch chan<- *prometheus.Desc) {
 	m.scrapeShared.Describe(ch)
 	m.endpointStaleAge.Describe(ch)
 	m.lastSuccessAge.Describe(ch)
+	m.loginOK.Describe(ch)
+	m.loginDuration.Describe(ch)
+	m.loginFailures.Describe(ch)
 }
 
 // Collect 供 prometheus.Collector 接口使用。
@@ -290,6 +328,10 @@ func (m *selfMetrics) Collect(ch chan<- prometheus.Metric) {
 	// 不会出现「这个指标是上一轮的、那个指标是这一轮的」的错位。
 	m.observeBreaker()
 	m.observeLastSuccessAge()
+	// 登录状态同样来自 client 而不是快照，所以也在这里现读现算——
+	// 放在 Observe（另一个 collector）里会受收集顺序影响：
+	// 若 selfMetrics 先于 Collector 被收集，写出去的是上一轮的值。
+	m.observeLogin()
 
 	// 在自己的 Collect 里刷新，保证本次抓取看到的就是当前 profile 状态。
 	// 先整体重置：reason 是标签值，停采原因变了之后旧标签组合必须消失，
@@ -344,6 +386,9 @@ func (m *selfMetrics) Collect(ch chan<- prometheus.Metric) {
 	m.scrapeShared.Collect(ch)
 	m.endpointStaleAge.Collect(ch)
 	m.lastSuccessAge.Collect(ch)
+	m.loginOK.Collect(ch)
+	m.loginDuration.Collect(ch)
+	m.loginFailures.Collect(ch)
 }
 
 // observeLastSuccessAge 写「这台路由器最后一次成功采集距今多久」。
@@ -383,6 +428,32 @@ func (m *selfMetrics) observeBreaker() {
 // ObserveScrapeShared 记一次「复用了并发中的采集结果」。
 func (m *selfMetrics) ObserveScrapeShared(host, mode string) {
 	m.scrapeShared.WithLabelValues(host, mode).Inc()
+}
+
+// observeLogin 把登录状态写进自监控指标。
+//
+// 「采不到数据」的排查第一步就是分清：卡在登录，还是登录过了但端点坏了。
+// 这条指标把这个判断从「翻容器日志 + 手工 curl」变成「看一眼图」。
+func (m *selfMetrics) observeLogin() {
+	if m.loginStateFn == nil {
+		return
+	}
+	st := m.loginStateFn()
+	if !st.Attempted {
+		// 还没登录过：不产出指标。把「还没试」说成「试了并失败」，
+		// 会凭空造出一个假的故障。
+		return
+	}
+	ok := 0.0
+	if st.OK {
+		ok = 1
+	}
+	m.loginOK.WithLabelValues(m.host).Set(ok)
+	m.loginDuration.WithLabelValues(m.host).Set(st.Duration.Seconds())
+	if delta := st.Failures - m.lastLoginFailures; delta > 0 {
+		m.loginFailures.WithLabelValues(m.host).Add(float64(delta))
+		m.lastLoginFailures = st.Failures
+	}
 }
 
 // Observe 把一轮采集的结果写进自监控指标。

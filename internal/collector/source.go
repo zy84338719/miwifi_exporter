@@ -53,6 +53,9 @@ func (p *PullSource) Mode() string { return "pull" }
 // BreakerState 实现 Source。
 func (p *PullSource) BreakerState() string { return p.client.BreakerState() }
 
+// LoginState 实现 Source。
+func (p *PullSource) LoginState() router.LoginState { return p.client.LoginState() }
+
 // LastSuccessAge 实现 Source。
 func (p *PullSource) LastSuccessAge() time.Duration { return p.client.LastSuccessAge() }
 
@@ -128,6 +131,9 @@ func (p *PollSource) Mode() string { return "poll" }
 
 // BreakerState 实现 Source。
 func (p *PollSource) BreakerState() string { return p.client.BreakerState() }
+
+// LoginState 实现 Source。
+func (p *PollSource) LoginState() router.LoginState { return p.client.LoginState() }
 
 // LastSuccessAge 实现 Source。
 func (p *PollSource) LastSuccessAge() time.Duration { return p.client.LastSuccessAge() }

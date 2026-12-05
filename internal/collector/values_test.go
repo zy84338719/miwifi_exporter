@@ -18,6 +18,7 @@ func (stubSource) Mode() string                             { return "pull" }
 func (stubSource) BreakerState() string                     { return "closed" }
 func (stubSource) LastSuccessAge() time.Duration            { return 0 }
 func (stubSource) StaleAges() map[string]float64            { return nil }
+func (stubSource) LoginState() router.LoginState            { return router.LoginState{} }
 
 func TestSubnetMaskToLen(t *testing.T) {
 	tests := []struct {

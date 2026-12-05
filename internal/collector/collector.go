@@ -38,6 +38,10 @@ type Source interface {
 	// 与 LastSuccessAge 一样，来自**最近一份快照**而不是客户端的内部状态——
 	// 被 profile 停采的端点不在快照里，因此不会被算成「陈旧」。
 	StaleAges() map[string]float64
+	// LoginState 返回最近一次登录尝试的结果（见 router.LoginState）。
+	//
+	// 没有尝试过时 Attempted=false，此时不产出登录指标。
+	LoginState() router.LoginState
 }
 
 // CollectorOptions 是 Collector 的构造参数。
@@ -151,6 +155,7 @@ func New(opts CollectorOptions) (*Collector, error) {
 			Prof: prof, Host: opts.Host, Logger: logger,
 			BreakerState:   opts.Source.BreakerState,
 			LastSuccessAge: opts.Source.LastSuccessAge,
+			LoginState:     opts.Source.LoginState,
 		}),
 		logger: logger,
 	}

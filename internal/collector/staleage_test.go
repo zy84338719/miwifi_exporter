@@ -23,6 +23,7 @@ func (s *staleSnapshotSource) Collect(context.Context) *router.Snapshot { return
 func (s *staleSnapshotSource) Mode() string                             { return "poll" }
 func (s *staleSnapshotSource) BreakerState() string                     { return "closed" }
 func (s *staleSnapshotSource) LastSuccessAge() time.Duration            { return s.age }
+func (s *staleSnapshotSource) LoginState() router.LoginState            { return router.LoginState{} }
 func (s *staleSnapshotSource) StaleAges() map[string]float64 {
 	if s.snap == nil {
 		return nil

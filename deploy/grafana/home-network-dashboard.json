@@ -1374,7 +1374,7 @@
       },
       "targets": [
         {
-          "expr": "min(ikuai_collect_success){site=~\"$site\"}",
+          "expr": "min(ikuai_collect_success{site=~\"$site\"})",
           "legendFormat": "最差采集路",
           "refId": "A"
         }
@@ -1433,7 +1433,7 @@
       },
       "targets": [
         {
-          "expr": "max(ikuai_wan_sample_age_seconds){site=~\"$site\"}",
+          "expr": "max(ikuai_wan_sample_age_seconds{site=~\"$site\"})",
           "legendFormat": "最旧采样",
           "refId": "A"
         }

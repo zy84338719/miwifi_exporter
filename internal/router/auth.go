@@ -36,6 +36,14 @@ type session struct {
 // index out of range 直接 panic，而这段代码运行在 Prometheus 的
 // scrape 路径上，panic 会打断整个采集。这里全部返回 error。
 func (c *Client) doLogin(ctx context.Context) (session, error) {
+	// 记录这次登录尝试的结果（成功与否 + 耗时）。
+	//
+	// 用 defer 而不是给每条 return 分支各写一遍：doLogin 有七八个出口，
+	// 漏掉一个就等于那条路径不计数。defer 保证**一定**被记上。
+	start := time.Now()
+	var ok bool
+	defer func() { c.recordLogin(ok, time.Since(start)) }()
+
 	webBody, err := c.getRaw(ctx, "/cgi-bin/luci/web")
 	if err != nil {
 		return session{}, oerr.Wrap(err, "获取登录页失败")
@@ -104,6 +112,7 @@ func (c *Client) doLogin(ctx context.Context) (session, error) {
 		"rom_version", initInfo.RomVersion,
 		"encrypt_mode", initInfo.NewEncryptMode,
 		"profile", c.profile.Name())
+	ok = true
 	return session{stok: token, loginAt: time.Now()}, nil
 }
 

@@ -187,3 +187,26 @@ groups:
             多数 scrape 复用了并发中的采集结果，没有真的去问路由器。
             单轮采集耗时已经接近或超过抓取间隔，
             建议拉长 COLLECT_INTERVAL 或缩短 scrape_timeout。
+
+      # ── 登录阶段失败 ───────────────────────────────────────────────
+      # 「采不到数据」的原因分两层：登录阶段就挂了（登录页取不到 / 口令被拒），
+      # 还是登录成功、只是某个端点坏了。不分开，指标上只有一个 router_up=0，
+      # 排查只能翻日志再手工 curl 逐个路径试
+      #（2026-12-06 排查影棚 RP04 就是这么花的半小时：真因是设备的 CGI 挂了，
+      #  登录页一个字节都不回）。
+      #
+      # 阈值取 10m：偶发一次登录失败可能只是网络抖动，持续失败才是问题。
+      - alert: MiwifiLoginFailed
+        expr: miwifi_exporter_login_ok == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "路由器 {{ $labels.host }} 连续 10 分钟登录失败"
+          description: >-
+            卡在登录阶段 —— 还没拿到 stok，一个端点都没开始采。
+            这与「登录成功但端点坏了」是两回事：前者通常是设备侧的 httpd/CGI
+            卡死（登录页取不到），后者通常是某个接口的固件问题。
+            具体错误文本看 exporter 的 /routers；登录耗时
+            （miwifi_exporter_login_duration_seconds）若明显变大，
+            说明设备在变慢而不是彻底死了。
